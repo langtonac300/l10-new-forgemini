@@ -61,7 +61,15 @@ var state = {
   // rkMsDraft: per-rock add-milestone drafts; rkCompose: the New
   // rock sheet's draft.
   rkFilter: { status: '', people: [] }, rkOpen: null, rkEdit: null, rkMsDate: null,
-  rkMsEdit: null, rkMsDraft: {}, rkAdding: false, rkCompose: null, rkDoneOpen: false
+  rkMsEdit: null, rkMsDraft: {}, rkAdding: false, rkCompose: null, rkDoneOpen: false,
+  // --- Share/IDS page -------------------------------------------------------
+  // ssMode: which form the add card shows ('issue' | 'share'). shareCompose: the
+  // share being written, pending photos included (survives re-renders).
+  // shareOpen / shareEdit / shareZoom: the viewer's share id, its edit draft,
+  // and the index of the photo shown large. sharePhotos: per-share photo cache
+  // ({loading} | {loaded, photos, broken} | {error}), filled on first open.
+  ssMode: 'issue', shareCompose: null, shareOpen: null, shareEdit: null, shareZoom: null,
+  sharePhotos: {}
 };
 
 // Read-only endpoints: while ONLY these are in flight the chip says
@@ -72,6 +80,7 @@ var L10_READS_ = { l10_bootCore: 1, l10_bootWork: 1, l10_bootPlan: 1, l10_bootSc
   l10_calContext: 1, l10_calDay: 1, l10_testRangeRef: 1, l10_ga4Test: 1,
   l10_metricPacks: 1, l10_getNotifyPrefs: 1, l10_getDigests: 1,
   l10_hubCounts: 1, l10_settingsData: 1, l10_dataHealth: 1, l10_teamStats: 1,
+  l10_getSharePhotos: 1,
   l10_forgeHome: 1, l10_forgeState: 1, l10_forgePlayerBoot: 1, l10_forgeLockPreview: 1, l10_forgeUnlock: 1 };
 function busy(delta, isRead) {
   state.busyN = Math.max(0, state.busyN + delta);
@@ -827,7 +836,7 @@ function dlgClosed_(id) {
 // One Tab trap for all overlays: while one is open, Tab wraps inside its card.
 // sched sits last — it stacks ABOVE the IDS card (z 170 vs 150), so when both
 // are open the trap must serve the scheduler.
-var L10_DLG_IDS_ = ['ids-overlay', 'ctx-overlay', 'rkctx-overlay', 'mb-overlay', 'guide-overlay', 'wheel-overlay', 'forge-tw-overlay', 'forge-lock-overlay', 'rk-new', 'sched-overlay'];
+var L10_DLG_IDS_ = ['ids-overlay', 'ctx-overlay', 'rkctx-overlay', 'mb-overlay', 'guide-overlay', 'wheel-overlay', 'forge-tw-overlay', 'forge-lock-overlay', 'rk-new', 'share-overlay', 'sched-overlay'];
 document.addEventListener('keydown', function (ev) {
   if (ev.key !== 'Tab') return;
   var open = null;
@@ -1043,7 +1052,7 @@ function bootEmbed_() {
 // server-side instead of corrupting anything. Core state (the open meeting,
 // the user) is deliberately NEVER snapshotted — the embed supplies it fresh.
 var SNAP_KEYS_ = ['todoTabsReady', 'todos', 'todoSteps', 'todoLog', 'issues', 'headlines',
-  'rocks', 'milestones', 'playbook', 'scorecard', 'rockColsReady'];
+  'rocks', 'milestones', 'playbook', 'scorecard', 'rockColsReady', 'shares', 'sharesReady'];
 function snapKey_() { return state.snapSid ? 'l10Snap1:' + state.snapSid : null; }
 function snapLoad_() {
   var key = snapKey_();
@@ -1215,7 +1224,7 @@ function ageLabel_() {
   return m < 1 ? 'just now' : m + 'm ago';
 }
 function overlayOpen_() {
-  return ['ids-overlay', 'ctx-overlay', 'rkctx-overlay', 'sched-overlay', 'mb-overlay', 'guide-overlay', 'wheel-overlay', 'forge-tw-overlay', 'forge-lock-overlay'].some(function (id) {
+  return ['ids-overlay', 'ctx-overlay', 'rkctx-overlay', 'sched-overlay', 'mb-overlay', 'guide-overlay', 'wheel-overlay', 'forge-tw-overlay', 'forge-lock-overlay', 'share-overlay'].some(function (id) {
     var el = $(id);
     return el && el.style.display === 'block';
   });
@@ -1227,7 +1236,7 @@ function ageTick_(allowRefetch) {
   if (!state.loadedAt || state.inMeeting || state.editing || state.voting || state.busyN) return;
   if (state.rkEdit || state.rkMsEdit || state.rkAdding) return;
   var ae = document.activeElement;
-  if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.closest && ae.closest('#page-rocks')) return;
+  if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.closest && ae.closest('#page-rocks, #page-issues')) return;
   if (state.forge && state.forge.sid) return; // a live Forge session drives its own polling
   if (document.visibilityState !== 'visible' || overlayOpen_()) return;
   if (Date.now() - state.loadedAt > 3 * 60000) refresh();
@@ -4509,9 +4518,97 @@ function openGuide() {
   }).catch(function () { mount(''); });
 }
 
-function issueFormCard() {
+// --- Share/IDS: shares -----------------------------------------------------
+// The page holds two kinds of entry. An ISSUE is something in the way: it is
+// voted on and taken through Identify · Discuss · Solve. A SHARE is something
+// the team should hear in depth — a test and what it showed, news, a win: a
+// title, a write-up and photos, walked through once and ticked off. The add
+// card asks which one you are adding; nothing about the issue path changes.
+// Photos never ride the boot payload: a share row carries a count, and the
+// images are fetched the first time that share is opened (state.sharePhotos).
+var SHARE_PHOTO_LIMIT_ = 4;       // server twin: L10_SHARE_PHOTO_LIMIT_
+var SHARE_PHOTO_CHARS_ = 260000;  // per photo — under the server's 6 × 44,000
+function shares_() { return (state.boot && state.boot.shares) || []; }
+function shareStatus_(sh) { return String((sh && sh['Status']) || '').toUpperCase(); }
+function sharesLive_() {
+  return shares_().filter(function (s) { return shareStatus_(s) === ''; }).slice().reverse();
+}
+function sharesShared_() {
+  return shares_().filter(function (s) { return shareStatus_(s) === 'SHARED'; }).slice(-8).reverse();
+}
+function shareTypes_() {
+  var t = String(((state.boot && state.boot.config) || {}).SHARE_TYPES || 'Experiment, Win, News, FYI')
+      .split(',').map(function (x) { return x.trim(); }).filter(String);
+  return t.length ? t : ['FYI'];
+}
+function shareTags_() {
+  return String(((state.boot && state.boot.config) || {}).ACCOUNT_TAGS || '')
+      .split(',').map(function (x) { return x.trim(); }).filter(String);
+}
+// The add form's draft lives in state so a re-render (any list repaint, the
+// idle refetch) never eats a half-written share or its picked photos.
+function shareDraft_() {
+  if (!state.shareCompose) {
+    state.shareCompose = { title: '', details: '', by: '', type: '', accounts: '', photos: [] };
+  }
+  return state.shareCompose;
+}
+function shareDraftSync_(scope) {
+  var form = scope && scope.querySelector ? scope.querySelector('.js-sh-form') : null;
+  if (!form) return;
+  var d = shareDraft_();
+  d.title = form.querySelector('.js-sh-title').value;
+  d.details = form.querySelector('.js-sh-details').value;
+  d.by = form.querySelector('.js-sh-by').value;
+  d.type = form.querySelector('.js-sh-type').value;
+  d.accounts = form.querySelector('.js-sh-acct').value;
+}
+function shareOptsHtml_(list, cur, blank) {
+  var html = blank ? '<option value="">' + esc(blank) + '</option>' : '';
+  // A stored value that has since left the config list still shows, selected.
+  if (cur && list.indexOf(cur) === -1) html += '<option selected>' + esc(cur) + '</option>';
+  return html + list.map(function (v) {
+    return '<option' + (v === cur ? ' selected' : '') + '>' + esc(v) + '</option>';
+  }).join('');
+}
+function shareFieldsHtml_(d, by) {
+  return '<div class="row">' +
+      '<div class="field field--tight f-3"><input class="js-sh-title" maxlength="200" aria-label="Share title" placeholder="what are you sharing? — one line" value="' + esc(d.title) + '"></div>' +
+      '<div class="field field--tight"><select class="js-sh-by" aria-label="Shared by">' + shareOptsHtml_(state.boot.team || [], by) + '</select></div>' +
+      '<div class="field field--tight"><select class="js-sh-type" aria-label="Type of share">' + shareOptsHtml_(shareTypes_(), d.type) + '</select></div>' +
+      '<div class="field field--tight"><select class="js-sh-acct" aria-label="Account tag">' + shareOptsHtml_(shareTags_(), d.accounts, 'tag…') + '</select></div>' +
+      '</div>' +
+      '<div class="field sh-details-f"><textarea class="js-sh-details" rows="5" maxlength="10000" aria-label="The write-up" ' +
+      'placeholder="What did you test or see? What worked, what didn\'t, and what should the team take from it?">' + esc(d.details) + '</textarea></div>';
+}
+// The photos picked for the share being written (not saved until Add).
+function sharePendingHtml_() {
+  var d = shareDraft_();
+  var html = d.photos.map(function (p, i) {
+    return '<span class="sh-thumb"><img src="' + esc(p.src) + '" alt="' + esc('Photo ' + (i + 1) + ' of ' + d.photos.length + ', not saved yet') + '">' +
+        '<button type="button" class="sh-thumb-x" data-shpend="' + i + '" aria-label="' + esc('Remove photo ' + (i + 1)) + '">✕</button></span>';
+  }).join('');
+  var full = d.photos.length >= SHARE_PHOTO_LIMIT_;
+  return html + '<button type="button" class="btn mini subtle js-sh-pick"' + (full ? ' disabled' : '') + '>📷 Add photos</button>' +
+      '<input type="file" class="tm-file js-sh-file" accept="image/*" multiple aria-label="Photos for this share">' +
+      '<span class="help help--after">' + d.photos.length + ' of ' + SHARE_PHOTO_LIMIT_ +
+      ' photos. Pick files, or paste a screenshot while typing. Each one is shrunk in the browser before it is saved.</span>';
+}
+function shareFormHtml_() {
   var b = state.boot;
-  return '<div class="card"><h3>New issue</h3><div class="row">' +
+  if (b.sharesReady === false) {
+    return '<div class="banner warn"><b>One-time setup needed.</b> In the spreadsheet, run the huddle menu → <b>Setup / repair tabs</b> once — it adds the two tabs shares are stored in. Issues work as usual in the meantime.</div>';
+  }
+  var d = shareDraft_();
+  var by = d.by || lensGet_() || (b.team || [])[0] || '';
+  return '<div class="js-sh-form">' + shareFieldsHtml_(d, by) +
+      '<div class="sh-photobar js-sh-thumbs">' + sharePendingHtml_() + '</div>' +
+      '<div class="row row--mid mt-2"><button type="button" class="btn js-sh-add">Add share</button>' +
+      '<span class="help help--grow">It shows under “To share” until someone walks the team through it in the huddle.</span></div></div>';
+}
+function issueFormInner_() {
+  var b = state.boot;
+  return '<div class="row">' +
       '<div class="field field--tight f-3"><input class="js-is-text" placeholder="what\'s in the way?"></div>' +
       '<div class="field field--tight"><select class="js-is-by">' + b.team.map(function (p) { return '<option>' + esc(p) + '</option>'; }).join('') + '</select></div>' +
       '<div class="field field--tight"><select class="js-is-acct"><option value="">tag…</option>' +
@@ -4521,8 +4618,551 @@ function issueFormCard() {
       '<button class="btn js-is-add">Add</button></div>' +
       // Live matches while typing: a standing report that answers this kind of
       // issue, and past issues that already went a round with it.
-      '<div class="js-is-suggest suggest-box"></div></div>';
+      '<div class="js-is-suggest suggest-box"></div>';
 }
+// The one add card on the Share/IDS page and in its huddle segment: pick the
+// kind first, then the matching form. The choice is a radio pair — the picked
+// one carries a filled dot and its own hint line, not just a fill colour.
+function shareSolveAddCard() {
+  var mode = state.ssMode === 'share' ? 'share' : 'issue';
+  function opt(key, glyph, label) {
+    var on = mode === key;
+    return '<button type="button" class="pill pill--btn ss-opt' + (on ? ' on' : '') + '" data-ssmode="' + key +
+        '" role="radio" aria-checked="' + on + '"><span class="ss-mark" aria-hidden="true">' + (on ? '●' : '○') +
+        '</span>' + glyph + ' ' + label + '</button>';
+  }
+  return '<div class="card ss-add"><h3>Add a share or an issue</h3>' +
+      '<div class="ss-pick" role="radiogroup" aria-label="What are you adding?">' +
+      opt('share', '💬', 'Share') + opt('issue', '⚠', 'Issue') +
+      '<span class="help help--grow">' + (mode === 'share'
+        ? '<b>Share</b> — something the team should hear: a test and what it showed, news, a win. No decision needed.'
+        : '<b>Issue</b> — something in the way that needs a decision. The huddle takes it through IDS: Identify · Discuss · Solve.') +
+      '</span></div>' +
+      (mode === 'share' ? shareFormHtml_() : issueFormInner_()) + '</div>';
+}
+function shareLine(sh) {
+  var id = String(sh['ID']);
+  var n = Number(sh['Photos']) || 0;
+  var details = String(sh['Details'] || '').trim();
+  var snip = details.length > 220 ? details.slice(0, 220).replace(/\s+\S*$/, '') + '…' : details;
+  var shared = shareStatus_(sh) === 'SHARED';
+  return '<div class="itemline sh-line"><div class="grow"><div class="t">' + esc(sh['Title']) + '</div>' +
+      '<div class="m">' + esc(sh['By'] || '—') + ' · ' + esc(d10(sh['Date'])) + ' ' +
+      tagList(sh['Type'], 'cat') + tagList(sh['Accounts'], 'acct') +
+      (n ? '<span class="tag sh-ph">📷 ' + n + (n === 1 ? ' photo' : ' photos') + '</span>' : '') +
+      (shared ? ' · ✓ shared' + (sh['Shared In'] ? ' in ' + esc(sh['Shared In']) : '') : '') + '</div>' +
+      (snip ? '<div class="sh-snip">' + esc(snip) + '</div>' : '') + '</div>' +
+      '<button type="button" class="btn mini ghost" data-shopen="' + esc(id) + '">Open →</button>' +
+      (shared
+        ? '<button type="button" class="btn mini subtle" data-shstatus="' + esc(id) + '|">back to list</button>'
+        : '<button type="button" class="btn mini subtle" data-shstatus="' + esc(id) + '|SHARED" title="Mark this as walked through with the team">✓ Shared</button>') +
+      '</div>';
+}
+function sharesCardHtml_(where) {
+  var live = sharesLive_();
+  return '<div class="card sh-list"><h3>💬 To share (' + live.length + ')</h3>' +
+      (live.length ? live.map(shareLine).join('')
+        : '<div class="empty sh-empty">Nothing waiting to be shared. Ran a test, saw something, have news? Pick <b>Share</b> in the form ' + where + '.</div>') +
+      '</div>';
+}
+function sharesSharedCardHtml_() {
+  var done = sharesShared_();
+  if (!done.length) return '';
+  return '<div class="card"><h3>Shared recently</h3>' + done.map(shareLine).join('') + '</div>';
+}
+// Repaint only the surfaces that draw shares — the page, and the huddle
+// segment when it is the one showing them.
+function sharesRepaint_() {
+  renderIssues();
+  var body = $('seg-body');
+  if (state.inMeeting && body && body.querySelector('.ss-add')) renderSegment();
+  if (state.shareOpen) renderShareOverlay_();
+}
+
+// Shrink a picture in the browser to a JPEG that fits the sheet budget. Long
+// edge first, then quality: a screenshot stays readable at the first step that
+// fits. White goes down first so a transparent PNG does not turn black.
+function sharePhotoResize_(file, cb) {
+  var reader = new FileReader();
+  reader.onerror = function () { cb(new Error('Could not read that file.')); };
+  reader.onload = function () {
+    var img = new Image();
+    img.onerror = function () { cb(new Error('That file is not an image the browser can open.')); };
+    img.onload = function () {
+      var steps = [[1600, 0.82], [1600, 0.7], [1280, 0.72], [1280, 0.6], [1024, 0.6], [800, 0.55]];
+      for (var i = 0; i < steps.length; i++) {
+        var scale = Math.min(1, steps[i][0] / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        var out = c.toDataURL('image/jpeg', steps[i][1]);
+        if (out.length <= SHARE_PHOTO_CHARS_) return cb(null, out);
+      }
+      cb(new Error('That image will not compress small enough — crop it and try again.'));
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+// Resize a batch one at a time (several full-size canvases at once is how a
+// phone tab runs out of memory). each(src) is called per finished picture.
+function sharePhotoBatch_(files, room, each, done) {
+  var list = Array.prototype.filter.call(files || [], function (f) { return /^image\//.test(f.type || ''); });
+  if (!list.length) { if (done) done(0); return; }
+  if (list.length > room) {
+    notify('A share holds up to ' + SHARE_PHOTO_LIMIT_ + ' photos — ' + (room > 0 ? 'kept the first ' + room : 'remove one first') + '.', 'warn');
+    list = list.slice(0, Math.max(0, room));
+  }
+  var i = 0, okN = 0;
+  (function next() {
+    if (i >= list.length) { if (done) done(okN); return; }
+    var f = list[i++];
+    if (f.size > 25 * 1024 * 1024) { notify('“' + f.name + '” is over 25 MB — pick a smaller one.', 'err'); return next(); }
+    sharePhotoResize_(f, function (err, src) {
+      if (err) notify('⚠️ ' + err.message, 'err');
+      else { okN++; each(src); }
+      next();
+    });
+  })();
+}
+function sharePendingRepaint_() {
+  document.querySelectorAll('.js-sh-thumbs').forEach(function (el) {
+    el.innerHTML = sharePendingHtml_();
+    wireSharePending_(el.closest('.js-sh-form'));
+  });
+}
+function sharePendingAdd_(files) {
+  var d = shareDraft_();
+  sharePhotoBatch_(files, SHARE_PHOTO_LIMIT_ - d.photos.length, function (src) {
+    d.photos.push({ src: src });
+    sharePendingRepaint_();
+  });
+}
+function wireSharePending_(form) {
+  if (!form) return;
+  var pick = form.querySelector('.js-sh-pick'), file = form.querySelector('.js-sh-file');
+  if (pick && file) {
+    pick.addEventListener('click', function () { file.click(); });
+    file.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(file.files || []);
+      file.value = '';
+      sharePendingAdd_(files);
+    });
+  }
+  form.querySelectorAll('[data-shpend]').forEach(function (x) {
+    x.addEventListener('click', function () {
+      shareDraft_().photos.splice(Number(x.dataset.shpend), 1);
+      sharePendingRepaint_();
+    });
+  });
+}
+// One call per photo, in order — a photo that fails never takes the others
+// with it. Resolves {saved, failed, err}.
+function sharePhotosUpload_(id, photos, by) {
+  var out = { saved: 0, failed: 0, err: null };
+  var chain = Promise.resolve();
+  photos.forEach(function (ph) {
+    chain = chain.then(function () {
+      return gs('l10_addSharePhoto', id, ph.src, by).then(function (res) {
+        if (!res || res.ok === false) { out.failed++; out.err = res; return; }
+        out.saved++;
+        var row = findRow(shares_(), 'ID', id);
+        if (row) row['Photos'] = res.count;
+        var c = state.sharePhotos[id];
+        if (c && c.loaded) c.photos.push({ id: res.photoId, by: res.by || by, at: res.at || '', src: ph.src });
+      }).catch(function (e) { out.failed++; out.err = e; });
+    });
+  });
+  return chain.then(function () { return out; });
+}
+function shareSubmit_(btn, form) {
+  shareDraftSync_(form.parentNode);
+  var d = shareDraft_();
+  var title = String(d.title || '').trim();
+  if (!title) {
+    notify('Give the share a title — one line the team can scan.', 'warn');
+    form.querySelector('.js-sh-title').focus();
+    return;
+  }
+  var by = form.querySelector('.js-sh-by').value;
+  var photos = d.photos.slice();
+  btn.disabled = true;
+  btn.textContent = photos.length ? 'Saving share + photos…' : 'Saving…';
+  gs('l10_addShare', {
+    title: title, details: d.details, by: by,
+    type: form.querySelector('.js-sh-type').value, accounts: form.querySelector('.js-sh-acct').value
+  }).then(function (res) {
+    if (!res || res.ok === false) {
+      btn.disabled = false; btn.textContent = 'Add share';
+      errToast(res || 'Add failed');
+      return;
+    }
+    // Saved: the draft is spent (the sharer and type stay picked for the next one).
+    state.shareCompose = { title: '', details: '', by: by, type: d.type, accounts: '', photos: [] };
+    if (!hyd('work')) return refresh();
+    state.boot.shares = shares_();
+    if (res.row) state.boot.shares.push(res.row);
+    state.sharePhotos[res.id] = { loaded: true, photos: [], broken: 0 };
+    return sharePhotosUpload_(res.id, photos, by).then(function (up) {
+      if (up.failed) {
+        notify('Share added, but ' + up.failed + ' of ' + photos.length + ' photos did not save (' +
+            ((up.err && (up.err.error || up.err.message)) || 'unknown error') + '). Open the share to add them again.', 'err', 9000);
+      } else {
+        notify('Share added' + (photos.length ? ' with ' + photos.length + (photos.length === 1 ? ' photo' : ' photos') : ''), 'ok');
+      }
+      rerenderLists();
+    });
+  }).catch(function (e) {
+    btn.disabled = false; btn.textContent = 'Add share';
+    errToast(e);
+  });
+}
+// Optimistic status change with a one-row rollback. '' = back to the list.
+function shareSetStatus_(id, status, undoable) {
+  var sh = findRow(shares_(), 'ID', id);
+  if (!sh) return;
+  var prev = { st: sh['Status'] || '', in_: sh['Shared In'] || '' };
+  var mid = status === 'SHARED' ? meetingId_() : '';
+  sh['Status'] = status;
+  if (status === 'SHARED') sh['Shared In'] = mid;
+  if (status === '') sh['Shared In'] = '';
+  var revert = function () {
+    var s2 = findRow(shares_(), 'ID', id);
+    if (s2) {
+      s2['Status'] = prev.st; s2['Shared In'] = prev.in_;
+      rerenderLists();
+      if (state.shareOpen) renderShareOverlay_();
+    } else refresh();
+  };
+  rerenderLists();
+  if (state.shareOpen) renderShareOverlay_();
+  serverSync(gs('l10_setShareStatus', id, status, mid), undefined, revert);
+  var msg = status === 'SHARED' ? 'Marked as shared' : status === 'KILLED' ? 'Share removed' : 'Back on the “To share” list';
+  if (undoable) {
+    notifyUndo(msg, function () {
+      var s3 = findRow(shares_(), 'ID', id);
+      if (s3) { s3['Status'] = prev.st; s3['Shared In'] = prev.in_; }
+      rerenderLists();
+      serverSync(gs('l10_setShareStatus', id, prev.st, prev.in_));
+      notify('Undone', 'ok');
+    });
+  } else notify(msg, 'ok');
+}
+function wireShares_(scope) {
+  scope.querySelectorAll('[data-ssmode]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (state.ssMode === btn.dataset.ssmode) return;
+      shareDraftSync_(btn.closest('.ss-add'));
+      state.ssMode = btn.dataset.ssmode;
+      sharesRepaint_();
+      // The card was rebuilt — put the keyboard on the first field of the form
+      // that just appeared, on whichever surface is the one on screen.
+      var sel = state.ssMode === 'share' ? '.ss-add .js-sh-title' : '.ss-add .js-is-text';
+      Array.prototype.some.call(document.querySelectorAll(sel), function (el) {
+        if (el.offsetParent === null) return false;
+        try { el.focus(); } catch (e) {}
+        return true;
+      });
+    });
+  });
+  scope.querySelectorAll('.js-sh-form').forEach(function (form) {
+    ['.js-sh-title', '.js-sh-details'].forEach(function (sel) {
+      form.querySelector(sel).addEventListener('input', function () { shareDraftSync_(form.parentNode); });
+    });
+    ['.js-sh-by', '.js-sh-type', '.js-sh-acct'].forEach(function (sel) {
+      form.querySelector(sel).addEventListener('change', function () { shareDraftSync_(form.parentNode); });
+    });
+    // A pasted screenshot becomes a photo; pasted text is left alone.
+    form.addEventListener('paste', function (ev) {
+      var items = (ev.clipboardData && ev.clipboardData.items) || [];
+      var files = [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].kind === 'file' && /^image\//.test(items[i].type)) {
+          var f = items[i].getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (!files.length) return;
+      ev.preventDefault();
+      shareDraftSync_(form.parentNode);
+      sharePendingAdd_(files);
+    });
+    wireSharePending_(form);
+    var add = form.querySelector('.js-sh-add');
+    add.addEventListener('click', function () { shareSubmit_(add, form); });
+  });
+  scope.querySelectorAll('[data-shopen]').forEach(function (btn) {
+    btn.addEventListener('click', function () { openShare(btn.dataset.shopen); });
+  });
+  scope.querySelectorAll('[data-shstatus]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var parts = btn.dataset.shstatus.split('|');
+      shareSetStatus_(parts[0], parts[1] || '', true);
+    });
+  });
+}
+
+// --- Share viewer --------------------------------------------------------------
+// One share, full width: the write-up, the photos (tap one to see it large),
+// and the few things you can do to it. Same shell as the IDS card so the
+// room view sizes it the same way — but there are no steps here.
+function ensureShareOverlay_() {
+  if ($('share-overlay')) return;
+  var div = document.createElement('div');
+  div.id = 'share-overlay';
+  div.style.display = 'none';
+  document.body.appendChild(div);
+  document.addEventListener('keydown', function (ev) {
+    if (!state.shareOpen) return;
+    if (ev.key === 'Escape') {
+      if (state.shareZoom !== null && state.shareZoom !== undefined) shareZoom_(null);
+      else closeShare();
+    } else if (state.shareZoom !== null && state.shareZoom !== undefined && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) {
+      shareZoomStep_(ev.key === 'ArrowRight' ? 1 : -1);
+    }
+  });
+}
+function openShare(id) {
+  var sh = findRow(shares_(), 'ID', id);
+  if (!sh) { notify('Share ' + id + ' is not on the list anymore — refresh and retry.', 'warn'); return; }
+  ensureShareOverlay_();
+  if (!state.shareOpen) dlgOpened_('share-overlay');
+  state.shareOpen = String(id);
+  state.shareEdit = null;
+  state.shareZoom = null;
+  // Kick the photo fetch first so the card's first paint already says
+  // "Loading…" instead of flashing "No photos".
+  shareLoadPhotos_(String(id));
+  renderShareOverlay_();
+}
+function closeShare() {
+  var was = state.shareOpen;
+  state.shareOpen = null;
+  state.shareEdit = null;
+  state.shareZoom = null;
+  var o = $('share-overlay');
+  if (o) o.style.display = 'none';
+  if (was) dlgClosed_('share-overlay');
+}
+function shareLoadPhotos_(id, force) {
+  var sh = findRow(shares_(), 'ID', id);
+  if (!sh) return;
+  var c = state.sharePhotos[id];
+  if (!force && c && (c.loaded || c.loading)) return;
+  if (!(Number(sh['Photos']) > 0)) {
+    state.sharePhotos[id] = { loaded: true, photos: [], broken: 0 };
+    if (state.shareOpen === id) renderSharePhotos_();
+    return;
+  }
+  state.sharePhotos[id] = { loading: true, photos: [], broken: 0 };
+  if (state.shareOpen === id) renderSharePhotos_();
+  gs('l10_getSharePhotos', id).then(function (res) {
+    state.sharePhotos[id] = (!res || res.ok === false)
+        ? { error: (res && res.error) || 'The photos could not be loaded.' }
+        : { loaded: true, photos: res.photos || [], broken: Number(res.broken) || 0 };
+    if (state.shareOpen === id) renderSharePhotos_();
+  }).catch(function (e) {
+    state.sharePhotos[id] = { error: (e && e.message) || 'The photos could not be loaded.' };
+    if (state.shareOpen === id) renderSharePhotos_();
+  });
+}
+function shareZoom_(idx) {
+  state.shareZoom = idx;
+  renderShareZoom_();
+}
+function shareZoomStep_(delta) {
+  var c = state.sharePhotos[state.shareOpen];
+  var n = c && c.photos ? c.photos.length : 0;
+  if (n < 2 || state.shareZoom === null || state.shareZoom === undefined) return;
+  shareZoom_((state.shareZoom + delta + n) % n);
+}
+function renderShareZoom_() {
+  var z = $('share-zoom');
+  if (!z) return;
+  var c = state.sharePhotos[state.shareOpen];
+  var idx = state.shareZoom;
+  var ph = (c && c.photos && idx !== null && idx !== undefined) ? c.photos[idx] : null;
+  if (!ph) { z.style.display = 'none'; z.innerHTML = ''; return; }
+  var n = c.photos.length;
+  z.innerHTML = '<div class="sh-zoom-bar">' +
+      '<span class="sh-zoom-n">Photo ' + (idx + 1) + ' of ' + n + (ph.by ? ' · added by ' + esc(ph.by) : '') + '</span>' +
+      (n > 1 ? '<button type="button" class="btn mini subtle" id="share-zoom-prev">← Previous</button>' +
+        '<button type="button" class="btn mini subtle" id="share-zoom-next">Next →</button>' : '') +
+      '<button type="button" class="btn mini" id="share-zoom-close">✕ Close photo</button></div>' +
+      '<div class="sh-zoom-stage" id="share-zoom-stage"><img src="' + esc(ph.src) + '" alt="' + esc('Photo ' + (idx + 1) + ' of ' + n) + '"></div>';
+  z.style.display = 'flex';
+  $('share-zoom-close').addEventListener('click', function () { shareZoom_(null); });
+  $('share-zoom-stage').addEventListener('click', function (ev) { if (ev.target === ev.currentTarget) shareZoom_(null); });
+  if (n > 1) {
+    $('share-zoom-prev').addEventListener('click', function () { shareZoomStep_(-1); });
+    $('share-zoom-next').addEventListener('click', function () { shareZoomStep_(1); });
+  }
+  $('share-zoom-close').focus();
+}
+// The photo block repaints on its own (photos arrive after the card opens, and
+// an edit in progress above it must not be rebuilt under the cursor).
+function renderSharePhotos_() {
+  var host = $('share-photos');
+  var id = state.shareOpen;
+  if (!host || !id) return;
+  var sh = findRow(shares_(), 'ID', id);
+  var c = state.sharePhotos[id] || {};
+  var html = '<div class="ids-step"><span class="num">📷</span> Photos</div>';
+  if (c.loading) {
+    html += '<div class="muted sh-ph-note" role="status">Loading ' + (Number(sh && sh['Photos']) || '') + ' photo(s)…</div>';
+  } else if (c.error) {
+    html += '<div class="banner bad">' + esc(c.error) + ' <button type="button" class="btn mini subtle" id="share-ph-retry">Try again</button></div>';
+  } else {
+    var photos = c.photos || [];
+    html += photos.length ? '<div class="sh-grid">' + photos.map(function (p, i) {
+      return '<div class="sh-cell"><button type="button" class="sh-photo" data-shzoom="' + i + '" title="See it large">' +
+          '<img src="' + esc(p.src) + '" alt="' + esc('Photo ' + (i + 1) + ' of ' + photos.length + (p.by ? ', added by ' + p.by : '')) + '"></button>' +
+          '<button type="button" class="btn mini subtle" data-shphdel="' + esc(p.id) + '">Remove photo</button></div>';
+    }).join('') + '</div>' : '<div class="muted sh-ph-note">No photos on this share.</div>';
+    if (c.broken) {
+      html += '<div class="banner warn">' + c.broken + ' photo(s) could not be read back from the sheet and are not shown. Remove and add them again.</div>';
+    }
+    var room = SHARE_PHOTO_LIMIT_ - photos.length - (c.broken || 0);
+    html += '<div class="row row--mid mt-2"><button type="button" class="btn mini subtle" id="share-ph-add"' + (room > 0 ? '' : ' disabled') + '>📷 Add photo</button>' +
+        '<input type="file" class="tm-file" id="share-ph-file" accept="image/*" multiple aria-label="Add photos to this share">' +
+        '<span class="help help--grow">' + photos.length + ' of ' + SHARE_PHOTO_LIMIT_ + ' photos.</span></div>';
+  }
+  host.innerHTML = html;
+  var retry = $('share-ph-retry');
+  if (retry) retry.addEventListener('click', function () { shareLoadPhotos_(id, true); });
+  host.querySelectorAll('[data-shzoom]').forEach(function (b) {
+    b.addEventListener('click', function () { shareZoom_(Number(b.dataset.shzoom)); });
+  });
+  host.querySelectorAll('[data-shphdel]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!armedConfirm(b, { label: 'remove? click again', danger: true })) return;
+      b.disabled = true;
+      gs('l10_removeSharePhoto', b.dataset.shphdel).then(function (res) {
+        if (!res || res.ok === false) { b.disabled = false; errToast(res || 'Remove failed'); return; }
+        var cc = state.sharePhotos[id];
+        if (cc && cc.photos) cc.photos = cc.photos.filter(function (p) { return p.id !== b.dataset.shphdel; });
+        var row = findRow(shares_(), 'ID', id);
+        if (row) row['Photos'] = res.count;
+        notify('Photo removed', 'ok');
+        rerenderLists();
+        renderSharePhotos_();
+      }).catch(function (e) { b.disabled = false; errToast(e); });
+    });
+  });
+  var add = $('share-ph-add'), file = $('share-ph-file');
+  if (add && file) {
+    add.addEventListener('click', function () { file.click(); });
+    file.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(file.files || []);
+      file.value = '';
+      var cc = state.sharePhotos[id] || { photos: [] };
+      var picked = [];
+      add.disabled = true;
+      sharePhotoBatch_(files, SHARE_PHOTO_LIMIT_ - (cc.photos || []).length - (cc.broken || 0), function (src) {
+        picked.push({ src: src });
+      }, function () {
+        if (!picked.length) { add.disabled = false; return; }
+        add.textContent = 'Saving…';
+        var by = lensGet_() || (sh && sh['By']) || '';
+        sharePhotosUpload_(id, picked, by).then(function (up) {
+          if (up.failed) notify(up.failed + ' of ' + picked.length + ' photos did not save (' +
+              ((up.err && (up.err.error || up.err.message)) || 'unknown error') + ').', 'err', 8000);
+          else notify(picked.length === 1 ? 'Photo added' : picked.length + ' photos added', 'ok');
+          rerenderLists();
+          renderSharePhotos_();
+        });
+      });
+    });
+  }
+}
+function renderShareOverlay_() {
+  var o = $('share-overlay');
+  var id = state.shareOpen;
+  if (!o || !id) return;
+  var sh = findRow(shares_(), 'ID', id);
+  if (!sh || shareStatus_(sh) === 'KILLED') { closeShare(); return; }
+  var shared = shareStatus_(sh) === 'SHARED';
+  var edit = state.shareEdit;
+  var details = String(sh['Details'] || '').trim();
+  var head = edit
+      ? '<div class="ids-title" id="share-title-h">Edit this share</div>'
+      : '<div class="ids-title" id="share-title-h">' + esc(sh['Title']) + '</div>' +
+        '<div class="m">' + who(sh['By']) + ' · ' + esc(d10(sh['Date'])) + ' ' +
+        tagList(sh['Type'], 'cat') + tagList(sh['Accounts'], 'acct') +
+        (shared
+          ? ' <span class="pill-status ps-ontrack">✓ SHARED' + (sh['Shared In'] ? ' in ' + esc(sh['Shared In']) : '') + '</span>'
+          : ' <span class="pill-status ps-warn">○ TO SHARE</span>') + '</div>';
+  var body = edit
+      ? '<div class="js-sh-edit sh-edit">' + shareFieldsHtml_(edit, edit.by) +
+        '<div class="row row--mid"><button type="button" class="btn" id="share-save">Save changes</button>' +
+        '<button type="button" class="btn subtle" id="share-cancel">Cancel</button></div></div>'
+      : '<div class="ids-step"><span class="num">✎</span> The write-up</div>' +
+        (details ? '<div class="sh-body">' + linkify(details) + '</div>'
+          : '<div class="sh-body muted">No write-up — the title' + (Number(sh['Photos']) ? ' and photos carry' : ' carries') + ' it.</div>');
+  var acts = edit ? '' : '<div class="sh-acts">' +
+      (shared
+        ? '<button type="button" class="btn subtle" id="share-toggle" data-to="">↩ Back to the “To share” list</button>'
+        : '<button type="button" class="btn" id="share-toggle" data-to="SHARED">✓ Mark as shared</button>') +
+      '<button type="button" class="btn subtle" id="share-edit">✎ Edit</button>' +
+      '<span class="sh-acts-gap"></span>' +
+      '<button type="button" class="btn subtle" id="share-kill">Remove this share</button></div>';
+  o.innerHTML = '<div class="ids-backdrop" id="share-backdrop"></div>' +
+      '<div class="ids-card sh-card" role="dialog" aria-modal="true" aria-labelledby="share-title-h">' +
+      '<div class="ids-head"><div class="grow"><div class="ids-kicker">Share · ' + esc(id) + '</div>' + head + '</div>' +
+      '<button type="button" class="btn subtle" id="share-close">✕ Close</button></div>' +
+      body + '<div id="share-photos" class="sh-photos"></div>' + acts + '</div>' +
+      '<div id="share-zoom" class="sh-zoom" role="dialog" aria-modal="true" aria-label="Photo, large" style="display:none"></div>';
+  o.style.display = 'block';
+  $('share-close').addEventListener('click', closeShare);
+  $('share-backdrop').addEventListener('click', function () { if (!state.shareEdit) closeShare(); });
+  if (edit) {
+    $('share-cancel').addEventListener('click', function () { state.shareEdit = null; renderShareOverlay_(); });
+    $('share-save').addEventListener('click', function () {
+      var f = o.querySelector('.js-sh-edit');
+      var p = {
+        title: f.querySelector('.js-sh-title').value.trim(), details: f.querySelector('.js-sh-details').value,
+        by: f.querySelector('.js-sh-by').value, type: f.querySelector('.js-sh-type').value,
+        accounts: f.querySelector('.js-sh-acct').value
+      };
+      if (!p.title) { notify('A share needs a title.', 'warn'); f.querySelector('.js-sh-title').focus(); return; }
+      var prev = { t: sh['Title'], d: sh['Details'], b: sh['By'], y: sh['Type'], a: sh['Accounts'] };
+      sh['Title'] = p.title; sh['Details'] = p.details; sh['By'] = p.by; sh['Type'] = p.type; sh['Accounts'] = p.accounts;
+      state.shareEdit = null;
+      rerenderLists();
+      renderShareOverlay_();
+      serverSync(gs('l10_editShare', id, p), 'Share updated', function () {
+        var s2 = findRow(shares_(), 'ID', id);
+        if (!s2) return refresh();
+        s2['Title'] = prev.t; s2['Details'] = prev.d; s2['By'] = prev.b; s2['Type'] = prev.y; s2['Accounts'] = prev.a;
+        rerenderLists();
+        if (state.shareOpen === id) renderShareOverlay_();
+      });
+    });
+    o.querySelector('.js-sh-title').focus();
+  } else {
+    $('share-toggle').addEventListener('click', function () { shareSetStatus_(id, $('share-toggle').dataset.to, false); });
+    $('share-edit').addEventListener('click', function () {
+      state.shareEdit = {
+        title: String(sh['Title'] || ''), details: String(sh['Details'] || ''), by: String(sh['By'] || ''),
+        type: String(sh['Type'] || ''), accounts: String(sh['Accounts'] || '')
+      };
+      renderShareOverlay_();
+    });
+    var kill = $('share-kill');
+    kill.addEventListener('click', function () {
+      if (!armedConfirm(kill, { label: 'remove it? click again', danger: true })) return;
+      closeShare();
+      shareSetStatus_(id, 'KILLED', true);
+    });
+  }
+  renderSharePhotos_();
+  renderShareZoom_();
+}
+
 // --- Issue voting round ------------------------------------------------------
 // Structured prioritization for the top of the IDS segment: a random
 // attendee goes first, then the round proceeds through the room in turn order
@@ -4634,7 +5274,13 @@ function segIds() {
       return (lb - la) || (Number(b['Votes']) || 0) - (Number(a['Votes']) || 0);
     });
   }
-  var html = '<div class="banner info"><b>IDS:</b> vote, take the top issue, <b>Identify</b> the root cause, <b>Discuss</b> once, <b>Solve</b> — the solution becomes a to-do with one owner and a date. Solve forever, not for this week.</div>';
+  var live = sharesLive_();
+  var html = '<div class="banner info">' +
+      (live.length ? '<b>Share:</b> walk the shares first — the person who added it talks the team through it, then tick it off. No decision needed. ' : '') +
+      '<b>IDS:</b> vote, take the top issue, <b>Identify</b> the root cause, <b>Discuss</b> once, <b>Solve</b> — the solution becomes a to-do with one owner and a date. Solve forever, not for this week.</div>';
+  // Shares come first: they are quick, and they often change what the room
+  // thinks is worth solving. No card at all when nothing is waiting.
+  if (live.length) html += sharesCardHtml_('below');
   // Unpromoted docket items ride along into IDS so a pre-briefed candidate can
   // still be taken up mid-segment without leaving the page.
   if (briefOn_()) html += briefDocketHtml(true);
@@ -4647,7 +5293,7 @@ function segIds() {
   });
   if (!open.length) html += '<div class="empty"><div class="e">🎉</div>Empty issues list. Either it\'s a great week or nobody\'s being honest.</div>';
   html += '</div>';
-  html += issueFormCard();
+  html += shareSolveAddCard();
   return html;
 }
 
@@ -5898,6 +6544,7 @@ function wireShared(scope) {
     renderScorecard();
     renderSegment();
   });
+  wireShares_(scope); // Share/IDS: the add card's kind picker, the share form, share rows
   wireCaveats(scope); // ⓘ disclosures (definition of done on rock lines)
   layoutTimelines(scope); // label lanes need rendered widths
 }
@@ -8097,10 +8744,11 @@ function renderIssues() {
       });
   var parked = b.issues.filter(function (i) { return i['Status'] === 'PARKED'; });
   var solved = b.issues.filter(function (i) { return i['Status'] === 'SOLVED'; }).slice(-8).reverse();
-  var html = '<h2 class="page-title">Issues</h2><p class="page-sub">Anything in the way goes on the list the moment you think of it — the huddle prioritizes and solves the top ones. Park two-person topics to the right 1:1.</p>';
-  html += '<div class="card"><h3>Open (' + open.length + ')</h3>' +
-      (open.length ? open.map(function (i) { return issueLine(i, true); }).join('') : '<div class="empty">No open issues — raise one in the form below the moment something\'s in the way.</div>') + '</div>';
-  html += issueFormCard();
+  var html = '<h2 class="page-title">Share/IDS</h2><p class="page-sub">Two lists, one page. <b>Share</b> what the team should hear in depth — a test and what it showed, news, a win — with photos if they help. <b>Issues</b> are anything in the way: add one the moment you think of it, and the huddle prioritizes and solves the top ones. Park two-person topics to the right 1:1.</p>';
+  html += shareSolveAddCard();
+  html += sharesCardHtml_('above');
+  html += '<div class="card"><h3>⚠ Issues to solve (' + open.length + ')</h3>' +
+      (open.length ? open.map(function (i) { return issueLine(i, true); }).join('') : '<div class="empty">No open issues — raise one in the form above the moment something\'s in the way.</div>') + '</div>';
   if (parked.length) {
     html += '<div class="card"><h3>Parked to 1:1s</h3>' + parked.map(function (i) {
       return '<div class="itemline"><div class="grow"><div class="t">' + esc(i['Issue']) + '</div>' +
@@ -8114,6 +8762,7 @@ function renderIssues() {
           '<div class="m">✔ ' + rockRefsHtml_(i['Resolution'] || '') + (i['Solved In'] ? ' · ' + esc(i['Solved In']) : '') + '</div></div></div>';
     }).join('') + '</div>';
   }
+  html += sharesSharedCardHtml_();
   $('page-issues').innerHTML = html;
   wireShared($('page-issues'));
 }

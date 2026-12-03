@@ -5,6 +5,7 @@
 const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const HERE = __dirname;
 const SHOTS = path.join(HERE, 'shots');
@@ -18,6 +19,29 @@ async function shot(page, name) {
   if (!wantShots) return;
   shotSeq++;
   await page.screenshot({ path: path.join(SHOTS, String(shotSeq).padStart(2, '0') + '-' + name + '.png'), fullPage: true });
+}
+
+// A real w×h PNG with busy pixels (so the JPEG pass has something to compress) —
+// the share-photo resize must be exercised on an image larger than its budget.
+function makePng(w, h) {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = y * (w * 4 + 1) + 1 + x * 4;
+      raw[o] = (x * 7 + y * 3) % 256; raw[o + 1] = (x * 2 + y * 5) % 256; raw[o + 2] = (x ^ y) % 256; raw[o + 3] = 255;
+    }
+  }
+  const table = [];
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[n] = c >>> 0; }
+  const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = table[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, sum]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 async function clickNav(page, target) {
@@ -315,6 +339,120 @@ async function clickNav(page, target) {
   // --- Issues: Solve overlay opens (dialog semantics land in the a11y wave) ---
   await clickNav(page, 'issues');
   await shot(page, 'issues');
+
+  // --- Share/Solve: the kind picker, the share form + photos, the viewer ---
+  {
+    const sel = (s) => '#page-issues ' + s;
+    const callsSince = (n, fn) => page.evaluate(([a, f]) => window.__GS_CALLS.slice(a).filter((c) => c.fn === f), [n, fn]);
+    const mark = () => page.evaluate(() => window.__GS_CALLS.length);
+    const navLabel = await page.$eval('#nav-more-menu button[data-page="issues"]', (el) => el.textContent.trim());
+    if (navLabel !== 'Share/Solve') errors.push('issues tab label is "' + navLabel + '" (want Share/Solve)');
+    if (!/Share\/Solve/.test(await page.$eval(sel('.page-title'), (el) => el.textContent))) errors.push('page title should read Share/Solve');
+    // Default kind is Issue: the issue form is exactly where it was, no share form.
+    if (!(await page.$(sel('.ss-add .js-is-text')))) errors.push('add card should open on the issue form');
+    if (await page.$(sel('.js-sh-form'))) errors.push('share form should stay hidden until Share is picked');
+    if ((await page.$eval(sel('[data-ssmode="issue"]'), (el) => el.getAttribute('aria-checked'))) !== 'true') errors.push('Issue should be the checked kind by default');
+    // The waiting list: two live shares; the SHARED one sits in its own card.
+    const live0 = await page.$$eval(sel('.sh-list [data-shopen]'), (els) => els.map((e) => e.dataset.shopen));
+    if (live0.join(',') !== 'SH-003,SH-002') errors.push('To share should list SH-003 then SH-002 (newest first), got ' + live0.join(','));
+    if (!/2 photos/.test(await page.$eval(sel('.sh-list'), (el) => el.textContent))) errors.push('share row should say "2 photos" in words');
+    // Pick Share: the form swaps in and the picked kind is marked by more than a fill.
+    await page.click(sel('[data-ssmode="share"]'));
+    await page.waitForTimeout(150);
+    if (!(await page.$(sel('.js-sh-form')))) errors.push('picking Share did not show the share form');
+    if (await page.$(sel('.ss-add .js-is-text'))) errors.push('issue form should leave when Share is picked');
+    const shareOpt = await page.$eval(sel('[data-ssmode="share"]'), (el) => el.getAttribute('aria-checked') + '|' + el.querySelector('.ss-mark').textContent);
+    if (shareOpt !== 'true|●') errors.push('picked kind should be aria-checked with a filled dot, got ' + shareOpt);
+    // An untitled share never reaches the server.
+    const m0 = await mark();
+    await page.click(sel('.js-sh-add'));
+    await page.waitForTimeout(150);
+    if ((await callsSince(m0, 'l10_addShare')).length) errors.push('an untitled share must not be sent');
+    // The draft survives a re-render (any list repaint, the idle refetch).
+    await page.fill(sel('.js-sh-title'), 'Headline test on Brady US');
+    await page.fill(sel('.js-sh-details'), '- headline B won\nNext: roll it to Seton');
+    await page.selectOption(sel('.js-sh-by'), 'Courtney');
+    await page.evaluate(() => rerenderLists());
+    await page.waitForTimeout(120);
+    if ((await page.$eval(sel('.js-sh-title'), (el) => el.value)) !== 'Headline test on Brady US') errors.push('share title was lost on re-render');
+    if (!/headline B won/.test(await page.$eval(sel('.js-sh-details'), (el) => el.value))) errors.push('share write-up was lost on re-render');
+    // A photo far over the budget is shrunk in the browser before it is queued.
+    await page.setInputFiles(sel('.js-sh-file'), { name: 'big.png', mimeType: 'image/png', buffer: makePng(2400, 1500) });
+    await page.waitForFunction(() => document.querySelectorAll('#page-issues .sh-thumb').length === 1, { timeout: 8000 }).catch(() => {});
+    if ((await page.$$(sel('.sh-thumb'))).length !== 1) errors.push('picked photo did not appear as a pending thumbnail');
+    // Add: one share write, then one call per photo.
+    const m1 = await mark();
+    await page.click(sel('.js-sh-add'));
+    await page.waitForTimeout(700);
+    const addS = await callsSince(m1, 'l10_addShare');
+    if (addS.length !== 1) errors.push('Add share made ' + addS.length + ' l10_addShare calls (want 1)');
+    else {
+      const a = addS[0].args[0];
+      if (a.title !== 'Headline test on Brady US' || a.by !== 'Courtney' || !/Next: roll it/.test(a.details)) errors.push('l10_addShare got unexpected args: ' + JSON.stringify(a).slice(0, 160));
+    }
+    const addP = await callsSince(m1, 'l10_addSharePhoto');
+    if (addP.length !== 1) errors.push('Add share made ' + addP.length + ' l10_addSharePhoto calls (want 1)');
+    else if (!/^data:image\/jpeg;base64,/.test(String(addP[0].args[1]))) errors.push('share photo should be sent as a JPEG data URI');
+    else if (String(addP[0].args[1]).length > 264000) errors.push('share photo is ' + addP[0].args[1].length + ' chars — over the sheet budget (264,000)');
+    const live1 = await page.$$eval(sel('.sh-list .itemline'), (els) => els.map((e) => e.textContent));
+    if (live1.length !== 3 || !/Headline test on Brady US/.test(live1[0])) errors.push('the new share should lead the To share list');
+    else if (!/1 photo(?!s)/.test(live1[0])) errors.push('the new share row should say "1 photo"');
+    if ((await page.$eval(sel('.js-sh-title'), (el) => el.value)) !== '') errors.push('share form should clear after a save');
+    await shot(page, 'share-solve-share');
+    // Viewer: the photos load on first open only, one opens large, Escape steps back out.
+    const m2 = await mark();
+    await page.click(sel('[data-shopen="SH-003"]'));
+    await page.waitForTimeout(350);
+    if ((await page.$eval('#share-overlay', (el) => el.style.display)) !== 'block') errors.push('share viewer did not open');
+    if ((await page.$$('#share-photos .sh-photo')).length !== 2) errors.push('share viewer should show 2 photos');
+    if (!(await page.$('#share-overlay .sh-body a.notelink'))) errors.push('a link in the write-up should be tappable');
+    if (await page.$('#share-overlay .ids-srow')) errors.push('a share must not carry the Identify / Discuss / Decide steps');
+    await page.click('#share-photos [data-shzoom="1"]');
+    await page.waitForTimeout(120);
+    if (!/Photo 2 of 2/.test(await page.$eval('#share-zoom', (el) => el.textContent))) errors.push('large photo view should say which photo it is');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    if ((await page.$eval('#share-zoom', (el) => el.style.display)) !== 'none') errors.push('Escape should close the large photo first');
+    if ((await page.$eval('#share-overlay', (el) => el.style.display)) !== 'block') errors.push('Escape on the large photo must not close the viewer');
+    await shot(page, 'share-viewer');
+    // Remove a photo (two clicks), then edit the write-up.
+    await page.click('#share-photos [data-shphdel="SP-001"]');
+    await page.click('#share-photos [data-shphdel="SP-001"]');
+    await page.waitForTimeout(300);
+    if ((await callsSince(m2, 'l10_removeSharePhoto')).length !== 1) errors.push('remove photo should call l10_removeSharePhoto once');
+    if ((await page.$$('#share-photos .sh-photo')).length !== 1) errors.push('removed photo should leave the viewer');
+    await page.click('#share-edit');
+    await page.fill('#share-overlay .js-sh-title', 'Demand Gen vs Display — edited');
+    await page.click('#share-save');
+    await page.waitForTimeout(250);
+    const ed = await callsSince(m2, 'l10_editShare');
+    if (ed.length !== 1 || ed[0].args[0] !== 'SH-003' || ed[0].args[1].title !== 'Demand Gen vs Display — edited') errors.push('edit should save through l10_editShare: ' + JSON.stringify(ed).slice(0, 160));
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(120);
+    if ((await page.$eval('#share-overlay', (el) => el.style.display)) !== 'none') errors.push('Escape should close the share viewer');
+    await page.click(sel('[data-shopen="SH-003"]'));
+    await page.waitForTimeout(250);
+    if ((await callsSince(m2, 'l10_getSharePhotos')).length !== 1) errors.push('photos should be fetched once per share, then served from memory');
+    await page.click('#share-close');
+    // Tick one off: it moves to "Shared recently"; no huddle is open, so no meeting id.
+    const m3 = await mark();
+    await page.click(sel('.sh-list [data-shstatus="SH-002|SHARED"]'));
+    await page.waitForTimeout(250);
+    const st = await callsSince(m3, 'l10_setShareStatus');
+    if (st.length !== 1 || st[0].args[0] !== 'SH-002' || st[0].args[1] !== 'SHARED' || st[0].args[2] !== '') errors.push('✓ Shared should call l10_setShareStatus(SH-002, SHARED, ""): ' + JSON.stringify(st).slice(0, 160));
+    if (await page.$(sel('.sh-list [data-shopen="SH-002"]'))) errors.push('a shared row should leave the To share list');
+    if (!(await page.$(sel('[data-shstatus="SH-002|"]')))) errors.push('a shared row should offer "back to list"');
+    // Back to Issue: the issue path is the one it always was.
+    await page.click(sel('[data-ssmode="issue"]'));
+    await page.waitForTimeout(150);
+    const m4 = await mark();
+    await page.fill(sel('.js-is-text'), 'Feed disapprovals after the taxonomy change');
+    await page.click(sel('.js-is-add'));
+    await page.waitForTimeout(300);
+    const isAdd = await callsSince(m4, 'l10_addIssue');
+    if (isAdd.length !== 1 || isAdd[0].args[0].text !== 'Feed disapprovals after the taxonomy change') errors.push('adding an issue from the shared card should still call l10_addIssue once');
+    if ((await callsSince(m4, 'l10_addShare')).length) errors.push('adding an issue must never create a share');
+  }
 
   // --- Cascade regressions the adversarial review caught ---
   // Width utilities must actually beat `.row > .field` (computed, not classes).
@@ -802,6 +940,49 @@ async function clickNav(page, target) {
         await page.waitForTimeout(400);
         if (!(await page.$('#btn-start'))) errors.push('discard splice did not return to the start screen');
       }
+    }
+  }
+
+  // --- Share/Solve segment: shares lead, the issue list and voting follow ---
+  {
+    const start3 = await page.$('#btn-start');
+    if (!start3) errors.push('start screen missing before the Share/Solve segment check');
+    else {
+      await start3.click();
+      await page.waitForTimeout(400);
+      const names = await page.$$eval('.segrail button .sn', (els) => els.map((e) => e.textContent));
+      const at = names.findIndex((n) => /solve/i.test(n));
+      if (at === -1) errors.push('no Share/Solve segment on the rail: ' + names.join(' | '));
+      else {
+        if (names[at] !== 'Share/Solve') errors.push('segment should be named Share/Solve, got "' + names[at] + '"');
+        await page.click('.segrail button[data-i="' + at + '"]');
+        await page.waitForTimeout(250);
+        const order = await page.$$eval('#seg-body > .card', (els) => els.map((e) => e.classList.contains('sh-list') ? 'shares' : e.classList.contains('ss-add') ? 'add' : e.classList.contains('vote-card') ? 'vote' : 'other'));
+        if (order[0] !== 'shares') errors.push('shares should lead the segment, card order: ' + order.join(','));
+        if (order[order.length - 1] !== 'add') errors.push('the add card should close the segment, card order: ' + order.join(','));
+        if (!order.includes('vote')) errors.push('the voting card should still be in the segment');
+        if (!(await page.$('#seg-body [data-ids]'))) errors.push('the issue list with Solve → should still be in the segment');
+        // Ticking a share off in the room stamps the open huddle's id.
+        const mid = await page.evaluate(() => String(state.boot.openMeeting['ID']));
+        const before = await page.evaluate(() => window.__GS_CALLS.length);
+        await page.click('#seg-body .sh-list [data-shstatus$="|SHARED"]');
+        await page.waitForTimeout(250);
+        const st = await page.evaluate((n) => window.__GS_CALLS.slice(n).filter((c) => c.fn === 'l10_setShareStatus'), before);
+        if (st.length !== 1 || st[0].args[2] !== mid) errors.push('✓ Shared in the room should carry the huddle id ' + mid + ': ' + JSON.stringify(st).slice(0, 160));
+        await shot(page, 'share-solve-segment');
+        // The Solve card is untouched: three steps, opened from the issue row.
+        await page.click('#seg-body [data-ids]');
+        await page.waitForTimeout(250);
+        const steps = await page.$$eval('#ids-overlay .ids-srow', (els) => els.length);
+        if (steps !== 3) errors.push('Solve card should still have 3 steps, found ' + steps);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(120);
+      }
+      await page.click('#btn-jump-conclude');
+      await page.waitForTimeout(250);
+      const disc3 = await page.$('.js-discard');
+      if (disc3) { await disc3.click(); await page.waitForTimeout(150); await disc3.click(); await page.waitForTimeout(400); }
+      if (!(await page.$('#btn-start'))) errors.push('discard after the Share/Solve segment check did not return to the start screen');
     }
   }
 

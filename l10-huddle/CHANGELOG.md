@@ -5,7 +5,73 @@ Version history for the L10 Huddle app. Newest first. For current state, read
 "Current state & open threads" block mid-file is a 2026-06-12 snapshot superseded
 by the v2.0 rebase — historical only, don't plan from it.)
 
-**Versions:** **v2.21.2 (2026-10-15)** · v2.21.1 (2026-10-06) · v2.21 (2026-10-06) · v2.20 (2026-10-05) · v2.19.1 (2026-10-05) · v2.19 (2026-09-25) · v2.18 (2026-09-21) · v2.17.2 (2026-09-21) · v2.17.1 (2026-09-21) · v2.17 (2026-09-17) · v2.16 (2026-09-15) · v2.15 (2026-09-15) · v2.14.3 (2026-09-15) · v2.14.2 (2026-09-15) · v2.14.1 (2026-09-15) · v2.14 (2026-09-15) · v2.13 (2026-09-01) · v2.12.1 (2026-09-01) · v2.12 (2026-09-01) · v2.11 (2026-08-28) · v2.10.1 (2026-08-13) · v2.10 (2026-08-13) · v2.9.1 (2026-07-28) · v2.9 (2026-07-28) · v2.8.1 (2026-07-28) · v2.8 (2026-07-28) · v2.7.3 (2026-07-27) · v2.7.2 (2026-07-27) · v2.7.1 (2026-07-27) · v2.7 (2026-07-27) · v2.6 (2026-07-20) · v2.5 (2026-07-20) · v2.4 (2026-07-20) · v2.3 (2026-07-15) · v2.2.1 (2026-07-10) · v2.2 (2026-07-10) · v2.1 (2026-07-10) · v2.0 (2026-07-10) · v1.22.1 (2026-07-09) · v1.22 (2026-07-09) · v1.21 (2026-07-08) · v1.20.2 (2026-07-02) · v1.20.1 (2026-07-02) · v1.20 (2026-07-02) · v1.19 (2026-07-01) · v1.18 (2026-06-30) · v1.17 (2026-06-30) · v1.16 (2026-06-30) · v1.15 (2026-06-30) · v1.14 (2026-06-30) · v1.13 (2026-06-25) · v1.12 (2026-06-25) · v1.11 (2026-06-24) · v1.10 (2026-06-16) · v1.9 (2026-06-16) · v1.8 (2026-06-15) · v1.7 (2026-06-15) · v1.6 (2026-06-12, evening) · v1.5 (2026-06-12, evening) · v1.4 (2026-06-12, evening) · v1.3 (2026-06-12, evening) · v1.2 (2026-06-12, later) · v1.1 (2026-06-12)
+**Versions:** **v2.22 (2026-12-03)** · v2.21.2 (2026-10-15) · v2.21.1 (2026-10-06) · v2.21 (2026-10-06) · v2.20 (2026-10-05) · v2.19.1 (2026-10-05) · v2.19 (2026-09-25) · v2.18 (2026-09-21) · v2.17.2 (2026-09-21) · v2.17.1 (2026-09-21) · v2.17 (2026-09-17) · v2.16 (2026-09-15) · v2.15 (2026-09-15) · v2.14.3 (2026-09-15) · v2.14.2 (2026-09-15) · v2.14.1 (2026-09-15) · v2.14 (2026-09-15) · v2.13 (2026-09-01) · v2.12.1 (2026-09-01) · v2.12 (2026-09-01) · v2.11 (2026-08-28) · v2.10.1 (2026-08-13) · v2.10 (2026-08-13) · v2.9.1 (2026-07-28) · v2.9 (2026-07-28) · v2.8.1 (2026-07-28) · v2.8 (2026-07-28) · v2.7.3 (2026-07-27) · v2.7.2 (2026-07-27) · v2.7.1 (2026-07-27) · v2.7 (2026-07-27) · v2.6 (2026-07-20) · v2.5 (2026-07-20) · v2.4 (2026-07-20) · v2.3 (2026-07-15) · v2.2.1 (2026-07-10) · v2.2 (2026-07-10) · v2.1 (2026-07-10) · v2.0 (2026-07-10) · v1.22.1 (2026-07-09) · v1.22 (2026-07-09) · v1.21 (2026-07-08) · v1.20.2 (2026-07-02) · v1.20.1 (2026-07-02) · v1.20 (2026-07-02) · v1.19 (2026-07-01) · v1.18 (2026-06-30) · v1.17 (2026-06-30) · v1.16 (2026-06-30) · v1.15 (2026-06-30) · v1.14 (2026-06-30) · v1.13 (2026-06-25) · v1.12 (2026-06-25) · v1.11 (2026-06-24) · v1.10 (2026-06-16) · v1.9 (2026-06-16) · v1.8 (2026-06-15) · v1.7 (2026-06-15) · v1.6 (2026-06-12, evening) · v1.5 (2026-06-12, evening) · v1.4 (2026-06-12, evening) · v1.3 (2026-06-12, evening) · v1.2 (2026-06-12, later) · v1.1 (2026-06-12)
+
+## v2.22 (2026-12-03) — Issues becomes Share/IDS: shares with photos next to the issues list
+
+`L10Setup.gs`, `L10Code.gs`, `L10Js.html`, `L10Css.html`, `L10Index.html`, `L10Guide.html`.
+Both copies (this one reads **Share/IDS**; the other reads **Share/Solve**).
+
+- **Why:** the team had nowhere to put something longer than a headline — what was tested,
+  what worked, with screenshots. Headlines are one line by design; issues are for things
+  that need a decision. Alex asked for a second kind of entry on the Issues page that
+  skips the three steps and takes photos, **without changing how an issue is solved**.
+- **The page:** the nav tab and page title read **Share/IDS** (still `data-page="issues"` /
+  `#page-issues`). One add card with a two-way picker — **Share** or **Issue** (filled/hollow
+  dot + label + a one-line hint, so the choice never rests on colour). Issue is the default
+  and shows the exact form that was there before. Share shows title, by, type, tag, a
+  write-up box and photos. Below it: **To share**, **Issues to solve**, Parked, Recently
+  solved, **Shared recently**.
+- **A share:** opens in a viewer (title, type, who, write-up with links live, photo grid,
+  tap a photo to enlarge, arrows / Esc). Edit, add or remove photos, **✓ Shared**, back to
+  the list, remove — each with Undo where it applies. No vote, no Identify · Discuss · Solve steps, no to-do.
+- **In the huddle:** the IDS segment is now **Share/IDS**. Waiting shares are listed first
+  with **Open →** and **✓ Shared** (stamps the meeting id); the docket, the voting round and
+  the issue list follow exactly as before. The add card sits at the bottom of the segment.
+- **Issues are untouched:** same tab, same columns, same IDS card, same voting. The only
+  issue-side edits are the page heading and the form moving inside the shared add card.
+- **Storage — two new tabs, nothing in Drive:**
+  - `L10_Shares` — one row per share (`ID` `SH-###`, Date, Type, Title, Details, By,
+    Accounts, Photos, Status, Shared In, Updated At). Status blank = waiting, `SHARED`,
+    `KILLED`. Rows are never deleted. A `SHARED` row keeps shipping to the app for 60 days
+    (`L10_SHARE_KEEP_DAYS_`); the page shows the latest 8.
+  - `L10_Share_Photos` — one row per photo (`SP-###`). The browser shrinks each photo to a
+    JPEG of at most 260,000 characters; the server stores it across six `Part` cells of
+    44,000 characters each (a Sheets cell holds 50,000) with a leading `~` so a chunk is
+    never read as a formula or a number, and records the length in `Chars` so a damaged
+    photo is reported, not shown. Up to **4 photos per share** (`L10_SHARE_PHOTO_LIMIT_`).
+    Removing a photo clears its cells and keeps the row.
+  - Photos are **not** in the boot payload — they are fetched per share when it is opened,
+    and only the six bookkeeping columns of the photo tab are read for counts.
+- **New config:** `SHARE_TYPES` (default `Experiment, Win, News, FYI`). The default
+  `SEGMENTS` now names the segment `Share/IDS`; **Setup / repair tabs** renames an existing
+  segment only when it is named exactly `IDS` and keeps its minutes
+  (`l10RenameAgendaSegment_`). A renamed or custom segment is left alone — the segment
+  renderer still matches on the word, so nothing breaks either way.
+- **Write-up text is stored as text:** a title or write-up that starts with `=`, `+`, `-`
+  or `@` (a bulleted write-up starts with `- `) is saved with a leading apostrophe so Sheets
+  does not treat it as a formula, and the apostrophe is stripped on the way back out.
+- **Not in this version:** shares do not appear in the recap or cascade emails, cannot be
+  added by email reply or from the Sheets menu, and do not go to Jira. Headlines unchanged.
+
+**Not yet proven on the live workbook** (the harness stubs Sheets): that a 44,000-character
+cell round-trips through `appendRow`, that a 260,000-character argument passes through
+`google.script.run`, and that Sheets hands the apostrophe-guarded text back unchanged. First
+live test: add a share whose write-up starts with `- `, paste one screenshot, reopen it.
+Workbook growth per photo has not been measured.
+
+**Harness:** smoke green and server-checks green in both copies. New coverage: the picker,
+a draft surviving a repaint, a 2400×1500 PNG shrunk under the cap, add / view / zoom / edit /
+remove photo / mark shared, the segment order, the IDS card still at three steps; server
+side: add, missing tabs, photo round-trip across parts, the 4-photo limit, remove, status,
+the segment rename.
+
+**Deploy:** re-paste `L10Setup.gs`, `L10Code.gs`, `L10Js.html`, `L10Css.html`,
+`L10Index.html`, `L10Guide.html` → reload the workbook → **L10 Huddle → Setup / repair tabs**
+once (adds `L10_Shares` + `L10_Share_Photos`, seeds `SHARE_TYPES`, renames the agenda
+segment) → redeploy the web app as a new version. Until Setup has run, the Share form shows
+a "one-time setup needed" banner and issues work as usual.
+**Also:** `L10Guide.html` changed — re-sync the standalone onboarding one-pager that mirrors it.
 
 ## v2.21.2 (2026-10-15) — menu open shows the window first
 

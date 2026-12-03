@@ -534,7 +534,7 @@ pre.copybox, textarea.copybox { width: 100%; background: #0f172a; color: #e2e8f0
 /* The issue-context + metric-builder overlays are the same fixed sheet the
    Solve card uses — without this their cards sit in document flow below the
    fold while the backdrop dims the page. */
-#ids-overlay, #ctx-overlay, #rkctx-overlay, #mb-overlay, #guide-overlay { position: fixed; inset: 0; z-index: var(--z-overlay); overflow-y: auto; }
+#ids-overlay, #ctx-overlay, #rkctx-overlay, #mb-overlay, #guide-overlay, #share-overlay { position: fixed; inset: 0; z-index: var(--z-overlay); overflow-y: auto; }
 /* In-app new-member guide: the standalone document mounts in an iframe so its
    own styles never fight the app's. */
 .ids-card.guide-card { max-width: 1040px; } /* compound — the later .ids-card 780px cap would win a bare class */
@@ -1384,4 +1384,48 @@ html.mh-intro-play .mh-sublabel { animation: mhFadeUp .5s cubic-bezier(.16, 1, .
 .tm-row .avatar { width: 40px; height: 40px; font-size: 16px; flex: 0 0 auto; }
 .tm-name { font-weight: 600; flex: 1; min-width: 0; }
 .tm-file { display: none; }
+/* Share/Solve — the add card's kind picker, share rows, and the share viewer.
+   The picked kind is marked by a filled dot and its own hint line as well as
+   the fill, so the choice never rests on colour alone. */
+.ss-pick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.ss-opt { padding: 7px 14px; font-size: var(--text-4); }
+.ss-opt.on { font-weight: 800; }
+.ss-mark { font-size: 11px; line-height: 1; }
+.ss-pick .help { margin-top: 0; min-width: 220px; }
+.sh-details-f { margin-top: 10px; }
+.sh-details-f textarea, .sh-edit textarea { width: 100%; min-height: 110px; resize: vertical; line-height: 1.5; }
+.sh-photobar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.sh-thumb { position: relative; width: 84px; height: 64px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--line); background: var(--bg); flex: 0 0 auto; }
+.sh-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sh-thumb-x { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(13, 18, 28, .78); color: #fff; font-size: 12px; font-weight: 800; line-height: 22px; padding: 0; cursor: pointer; }
+.sh-thumb-x:hover, .sh-thumb-x:focus-visible { background: var(--bad); }
+/* Two lines of the write-up on the row; the whole of it is one click away. */
+.sh-line .sh-snip { color: var(--soft); font-size: var(--text-3); margin-top: 4px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tag.sh-ph { background: var(--bg); color: var(--soft); }
+.empty.sh-empty { padding: 18px 20px; }
+.ids-card.sh-card { max-width: 900px; }
+.sh-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: var(--text-5); }
+.sh-edit { margin-top: 12px; }
+.sh-edit .row--mid { margin-top: 10px; gap: 8px; }
+.sh-ph-note { padding: 6px 0; }
+.sh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.sh-cell { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.sh-photo { display: block; width: 100%; padding: 0; border: 1.5px solid var(--line); border-radius: var(--radius-md); background: var(--bg); cursor: zoom-in; overflow: hidden; }
+.sh-photo:hover, .sh-photo:focus-visible { border-color: var(--accent); }
+.sh-photo img { display: block; width: 100%; height: 150px; object-fit: contain; background: #fff; }
+.sh-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.sh-acts-gap { flex: 1; }
+.sh-zoom { position: fixed; inset: 0; z-index: calc(var(--z-overlay) + 2); background: rgba(13, 18, 28, .92); flex-direction: column; }
+.sh-zoom-bar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; flex-wrap: wrap; }
+.sh-zoom-n { color: #fff; font-weight: 700; font-size: var(--text-4); flex: 1; min-width: 140px; }
+.sh-zoom-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 16px 16px; cursor: zoom-out; }
+.sh-zoom-stage img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; border-radius: var(--radius-sm); cursor: default; }
+body.present .ids-card.sh-card { max-width: 1160px; }
+body.present .sh-body { font-size: 19px; }
+body.present .sh-photo img { height: 240px; }
+body.present .sh-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+@media (max-width: 640px) {
+  .sh-grid { grid-template-columns: repeat(2, 1fr); }
+  .sh-photo img { height: 110px; }
+}
 </style>

@@ -39,7 +39,7 @@
 
   const CONFIG = {
     TEAM: TEAM.join(', '),
-    SEGMENTS: JSON.stringify([['Segue', 5], ['Scorecard', 5], ['Rock review', 5], ['Headlines', 5], ['To-do list', 5], ['IDS', 60], ['Conclude', 5]]),
+    SEGMENTS: JSON.stringify([['Segue', 5], ['Scorecard', 5], ['Rock review', 5], ['Headlines', 5], ['To-do list', 5], ['Share/IDS', 60], ['Conclude', 5]]),
     SCORECARD_WEEKS: '13',
     TODO_DONE_TARGET: '90',
     RATING_BAR: '8',
@@ -49,6 +49,7 @@
     TEAM_EMAILS: '',
     EXPERIMENT_HUB_URL: 'https://docs.google.com/spreadsheets/d/hub-fixture',
     ACCOUNT_TAGS: 'Brady US, Seton US, EMEDCO, Amazon',
+    SHARE_TYPES: 'Experiment, Win, News, FYI',
     INITIATIVE_LEAD: 'Courtney',
     INITIATIVE_STALE_DAYS: '14',
     GA4_PROPERTY_ID: '',
@@ -133,6 +134,14 @@
       { 'ID': 'IS-021', 'Issue': 'PDC feed disapprovals climbing', 'Raised By': 'Scott', 'Raised': fmt(shiftDays(MON, -3)), 'Accounts': 'PDC', 'Category': 'Feed', 'Votes': 3, 'Status': 'OPEN', 'Park With': '', 'Resolution': '', 'Solved In': '', 'Notes': '', 'Identified': '', 'Discussed': '', 'Outcome': '', 'Outcome At': '', 'Review On': '', 'Waiting On': '' },
       { 'ID': 'IS-019', 'Issue': 'LinkedIn feed stale creative', 'Raised By': 'Courtney', 'Raised': fmt(shiftDays(MON, -20)), 'Accounts': 'Social', 'Category': 'Creative', 'Votes': 1, 'Status': 'SOLVED', 'Park With': '', 'Resolution': 'Refreshed batch shipped', 'Solved In': 'M-010', 'Notes': '', 'Identified': 'Rotation never scheduled', 'Discussed': 'Owner set', 'Outcome': '', 'Outcome At': '', 'Review On': fmt(shiftDays(MON, 7)), 'Waiting On': '' },
       { 'ID': 'IS-020', 'Issue': 'Seton stand-up cadence', 'Raised By': 'Scott', 'Raised': fmt(shiftDays(MON, -13)), 'Accounts': 'Seton', 'Category': 'Process', 'Votes': 0, 'Status': 'PARKED', 'Park With': 'Scott', 'Resolution': '', 'Solved In': '', 'Notes': '', 'Identified': '', 'Discussed': '', 'Outcome': '', 'Outcome At': '', 'Review On': '', 'Waiting On': '' }
+    ],
+    // Shares (Share/IDS): SH-003 is waiting with two photos, SH-002 is waiting
+    // with none, SH-001 was walked through last huddle. A KILLED row never ships.
+    sharesReady: true,
+    shares: [
+      { 'ID': 'SH-001', 'Date': fmt(shiftDays(MON, -9)), 'Type': 'News', 'Title': 'Bing rolled out the new audience report', 'Details': 'Worth a look for Seton — it splits remarketing from in-market.', 'By': 'Scott', 'Accounts': 'Seton US', 'Photos': 0, 'Status': 'SHARED', 'Shared In': 'M-010', 'Updated At': fmt(shiftDays(MON, -7)) },
+      { 'ID': 'SH-002', 'Date': fmt(shiftDays(MON, -2)), 'Type': 'FYI', 'Title': 'Amazon budget cap moves next week', 'Details': '', 'By': 'CJ', 'Accounts': 'Amazon', 'Photos': 0, 'Status': '', 'Shared In': '', 'Updated At': fmt(shiftDays(MON, -2)) },
+      { 'ID': 'SH-003', 'Date': fmt(shiftDays(MON, -1)), 'Type': 'Experiment', 'Title': 'Demand Gen vs Display on Brady US — what the test showed', 'Details': '- Ran two weeks, even split.\n- Demand Gen won on cost per lead; Display kept the reach.\nFull numbers: https://example.com/report\nNext: try the same audience signals on Seton.', 'By': 'Courtney', 'Accounts': 'Brady US', 'Photos': 2, 'Status': '', 'Shared In': '', 'Updated At': fmt(shiftDays(MON, -1)) }
     ],
     headlines: [
       { 'ID': 'HL-031', 'Date': fmt(shiftDays(MON, -1)), 'Type': 'Customer', 'Headline': 'Emedco Q3 promo beat plan by 12%', 'By': 'Scott', 'Cascade': 'YES', 'Meeting ID': '', 'Status': '' },
@@ -287,6 +296,7 @@
 
   let idSeq = 500;
   const ok = { ok: true };
+  const SHARE_PHOTO_N = { 'SH-003': 2 }; // live photo count per share, as the server keeps it
 
   // --- Forge (v2.18): a small stateful session so the smoke can walk Lobby →
   // Locked on the room screen and drive the player view. Shapes mirror
@@ -511,6 +521,30 @@
     })(),
 
     // Headlines / rocks / milestones
+    // Shares + their photos (see the Shares block in L10Code.gs).
+    l10_addShare: function (p) {
+      idSeq++;
+      var id = 'SH-' + idSeq;
+      return { ok: true, id: id, row: { 'ID': id, 'Date': TODAY, 'Type': (p && p.type) || '', 'Title': (p && p.title) || '', 'Details': (p && p.details) || '', 'By': (p && p.by) || '', 'Accounts': (p && p.accounts) || '', 'Photos': 0, 'Status': '', 'Shared In': '', 'Updated At': TODAY + ' 09:00' } };
+    },
+    l10_editShare: ok,
+    l10_setShareStatus: function (id, status) { return { ok: true, status: status }; },
+    l10_addSharePhoto: function (shareId, uri, by) {
+      SHARE_PHOTO_N[shareId] = (SHARE_PHOTO_N[shareId] || 0) + 1;
+      idSeq++;
+      return { ok: true, photoId: 'SP-' + idSeq, count: SHARE_PHOTO_N[shareId], by: by || '', at: TODAY + ' 09:00' };
+    },
+    l10_getSharePhotos: function (shareId) {
+      var photos = shareId === 'SH-003' ? [
+        { id: 'SP-001', by: 'Courtney', at: TODAY + ' 08:00', src: TINY_PNG },
+        { id: 'SP-002', by: 'Courtney', at: TODAY + ' 08:01', src: TINY_PNG }
+      ] : [];
+      return { ok: true, shareId: shareId, photos: photos, broken: 0 };
+    },
+    l10_removeSharePhoto: function (photoId) {
+      SHARE_PHOTO_N['SH-003'] = Math.max(0, SHARE_PHOTO_N['SH-003'] - 1);
+      return { ok: true, photoId: photoId, shareId: 'SH-003', count: SHARE_PHOTO_N['SH-003'] };
+    },
     l10_addHeadline: function (payload) { idSeq++; return { ok: true, headline: { 'ID': 'HL-' + idSeq, 'Date': TODAY, 'Type': (payload && payload.type) || 'FYI', 'Headline': (payload && payload.text) || 'New', 'By': 'Alex', 'Cascade': '', 'Meeting ID': '', 'Status': '' } }; },
     l10_killHeadline: ok,
     l10_reviveHeadline: ok,

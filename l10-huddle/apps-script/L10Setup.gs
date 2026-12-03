@@ -25,6 +25,11 @@ var L10 = {
     TODO_LOG: 'L10_Todo_Log',
     ISSUES: 'L10_Issues',
     HEADLINES: 'L10_Headlines',
+    // Share/IDS page: a share is the long-form entry (what was tested, what
+    // worked, news) that sits beside the issues list; its photos live in their
+    // own tab so the boot payload never carries image data.
+    SHARES: 'L10_Shares',
+    SHARE_PHOTOS: 'L10_Share_Photos',
     EVENTS: 'L10_Events',
     CONFIG: 'L10_Config',
     BRIEF: 'L10_Brief',
@@ -109,6 +114,20 @@ var L10 = {
     // columns: blank = live, KILLED = dropped from every render/recap/cascade
     // while the row stays in the tab as the audit trail.
     L10_Headlines: ['ID', 'Date', 'Type', 'Headline', 'By', 'Cascade', 'Meeting ID', 'Status'],
+    // A share (SH-###): title + a longer write-up, no votes and no solving
+    // steps. 'Status' blank = still to be walked through, SHARED = covered in a
+    // huddle ('Shared In' holds that meeting's id), KILLED = dropped from every
+    // render while the row stays as the audit trail. 'Photos' is the count of
+    // live rows in L10_Share_Photos, kept in step by the photo endpoints.
+    L10_Shares: ['ID', 'Date', 'Type', 'Title', 'Details', 'By', 'Accounts', 'Photos',
+      'Status', 'Shared In', 'Updated At'],
+    // One row per photo (SP-###). The image is a JPEG data URI the browser has
+    // already shrunk, split across the Part columns because one cell holds at
+    // most 50,000 characters. Every part carries a leading "~" so Sheets never
+    // reads a chunk as a formula or a number. 'Chars' is the full length, checked
+    // on read. Removing a photo sets Status = REMOVED and clears the parts.
+    L10_Share_Photos: ['ID', 'Share ID', 'Added By', 'Added At', 'Status', 'Chars',
+      'Part 1', 'Part 2', 'Part 3', 'Part 4', 'Part 5', 'Part 6'],
     L10_Events: ['Start Date', 'End Date', 'Event', 'Notes'],
     L10_Config: ['Key', 'Value', 'Description'],
     // Pre-huddle brief rows, replaced per week by the intake endpoint (doPost in
@@ -200,6 +219,8 @@ var L10 = {
   TODO_STEP_STATUSES: ['OPEN', 'DONE'],
   ISSUE_STATUSES: ['OPEN', 'SOLVED', 'PARKED', 'KILLED'],
   HEADLINE_TYPES: ['Customer', 'Employee', 'Kudos', 'FYI'],
+  // Blank is the live state (same rule as headlines), so it is not listed.
+  SHARE_STATUSES: ['SHARED', 'KILLED'],
   // MANUAL/RANGE/GA4 are the generic sources; HUB_RUNNING/HUB_DECISIONS pull the
   // live/awaiting-decision counts from the Experiment Hub (see l10HubCounts_).
   SOURCES: ['MANUAL', 'RANGE', 'GA4', 'HUB_RUNNING', 'HUB_DECISIONS'],
@@ -412,7 +433,7 @@ var L10_FORGE_SEED_DEFAULT = JSON.stringify([
 var L10_CONFIG_DEFAULTS = [
   ['MEETING_NAME', 'Paid Media L10 Huddle', 'Shown in the app header and recaps.'],
   ['TEAM', 'Alex, Courtney, Scott, CJ', 'Attendee + owner roster (comma-separated). Edit freely.'],
-  ['SEGMENTS', '[["Segue",5],["Scorecard",5],["Rock review",5],["Headlines",5],["To-do list",5],["IDS",60],["Conclude",5]]',
+  ['SEGMENTS', '[["Segue",5],["Scorecard",5],["Rock review",5],["Headlines",5],["To-do list",5],["Share/IDS",60],["Conclude",5]]',
     'Agenda segments + minutes (JSON). Classic Level 10 = 90 min; trim minutes here to fit a shorter slot.'],
   ['SCORECARD_WEEKS', 13, 'Trailing weeks shown on the scorecard grid (13 = one quarter).'],
   ['TODO_DONE_TARGET', 90, 'Weekly to-do completion target % (team-level, not per person).'],
@@ -431,6 +452,8 @@ var L10_CONFIG_DEFAULTS = [
   ['INITIATIVE_STALE_DAYS', 14, 'Strategy page: for an initiative that is PILOTING or ROLLING OUT with no Next Check-in date set, days since it was last touched (any edit, cell change, note or to-do activity) before it is flagged STALE. Ideas and scoping are never timer-flagged; a Next Check-in date always wins.'],
   ['ISSUE_CATEGORIES', 'Tracking/Data, Budget/Pacing, Platform/Engine, Creative/LP, Feeds, Process/SOP, Test idea, Other',
     'Issue categories (comma-separated).'],
+  ['SHARE_TYPES', 'Experiment, Win, News, FYI',
+    'Types offered when adding a share on the Share/IDS page (comma-separated).'],
   ['PARK_TARGETS', 'Courtney 1:1 (Wed 9:30), CJ 1:1 (Wed 10:30), Scott 1:1 (Fri 11:00), Stuart 1:1 (Thu 10:00), Seton/EMEDCO weekly (Wed 2:00)',
     'Where an issue can be parked when it belongs in a smaller meeting.'],
   ['BDAYS_OVERRIDE', '', 'Optional business-day overrides, e.g. "2026-07=22, 2026-09=21". Default = weekday count (no holiday calendar).'],
@@ -696,6 +719,12 @@ function l10ApplyValidations_(ss) {
   l10ListValidation_(hl, 8, rows, ['KILLED']);
   l10StatusColors_(hl, 8, { 'KILLED': '#d9d9d9' });
   l10ListValidation_(is, 15, rows, L10.ISSUE_OUTCOMES);
+  // Share Status (col 9): blank = still to share; SHARED / KILLED colour the tab.
+  var sh = ss.getSheetByName(L10.TABS.SHARES);
+  if (sh) {
+    l10ListValidation_(sh, 9, rows, L10.SHARE_STATUSES);
+    l10StatusColors_(sh, 9, { 'SHARED': '#b7e1cd', 'KILLED': '#d9d9d9' });
+  }
   var br = ss.getSheetByName(L10.TABS.BRIEF);
   l10ListValidation_(br, 2, rows, L10.BRIEF_SECTIONS);
   // Strategy tabs: Stage (col 6) on initiatives, State (col 4) on the matrix
@@ -807,6 +836,29 @@ function l10SeedConfig_(ss) {
     if (!existing[row[0]]) sheet.appendRow(row);
   });
   l10UpgradeConfigDefaults_(sheet);
+  l10RenameAgendaSegment_(sheet, 'IDS', 'Share/IDS');
+}
+
+// The agenda segment that shows the issues list also walks the shares, so its
+// name follows the page. Only a segment whose name is EXACTLY the old one is
+// renamed — minutes, order and any other edit to SEGMENTS are left as found.
+function l10RenameAgendaSegment_(sheet, from, to) {
+  if (!sheet || sheet.getLastRow() < 2) return false;
+  var n = sheet.getLastRow() - 1;
+  var keys = sheet.getRange(2, 1, n, 1).getValues();
+  for (var i = 0; i < n; i++) {
+    if (String(keys[i][0]).trim() !== 'SEGMENTS') continue;
+    var cell = sheet.getRange(i + 2, 2), segs;
+    try { segs = JSON.parse(String(cell.getValue())); } catch (e) { return false; }
+    if (!Array.isArray(segs)) return false;
+    var hit = false;
+    segs.forEach(function (seg) {
+      if (Array.isArray(seg) && String(seg[0]) === from) { seg[0] = to; hit = true; }
+    });
+    if (hit) cell.setValue(JSON.stringify(segs));
+    return hit;
+  }
+  return false;
 }
 
 // Config values that shipped as defaults in an earlier version and have a new
