@@ -657,7 +657,171 @@ function scenarioRockEditAndCascade() {
   check(env.ctx.l10BootPlan_().rockColsReady === true, 'boot plan: the columns-ready flag should be true on a repaired tab');
 }
 
-[scenarioDuplicateHeader, scenarioCreate, scenarioLabelsRejected, scenarioWriteBackBlocked, scenarioDuplicateIds,
+// --- Shares (the Share/Solve page) ---------------------------------------------
+function shareEnv(withTabs) {
+  const H = makeEnv({ todos: [TODO_HEADERS], jira: fakeJira(mkStore([])) }).ctx.L10.HEADERS;
+  const extra = withTabs === false ? {} : { L10_Shares: [H.L10_Shares.slice()], L10_Share_Photos: [H.L10_Share_Photos.slice()] };
+  const env = makeEnv({ todos: [TODO_HEADERS], jira: fakeJira(mkStore([])), extraSheets: extra });
+  const share = (id) => { freshExecution(env); return env.ctx.l10ReadTab_('L10_Shares').rows.find((r) => r['ID'] === id); };
+  return { env, share, H };
+}
+// A data URI of exactly n characters. `at` plants given text at given offsets so
+// a chunk can be made to start with a character Sheets would misread.
+function fakePhoto(n, at) {
+  const head = 'data:image/jpeg;base64,';
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const body = [];
+  for (let i = 0; i < n - head.length; i++) body.push(abc[(i * 7 + (i >> 5)) % abc.length]);
+  let out = head + body.join('');
+  Object.keys(at || {}).forEach((k) => { const i = Number(k); out = out.slice(0, i) + at[k] + out.slice(i + at[k].length); });
+  return out;
+}
+function scenarioShareAdd() {
+  const { env, share } = shareEnv();
+  let res = env.ctx.l10_addShare({ title: '  ', details: 'x' });
+  check(res.ok === false && /title/.test(res.error || ''), 'share add: a blank title must be refused: ' + JSON.stringify(res));
+  freshExecution(env);
+  res = env.ctx.l10_addShare({ title: 'Headline test', details: '- tested B\r\n- B won', by: 'Courtney', type: 'Experiment', accounts: 'Brady US' });
+  check(res.ok && res.id === 'SH-001', 'share add: first id should be SH-001, got ' + JSON.stringify(res));
+  check(res.row && res.row['Details'] === '- tested B\n- B won', 'share add: the returned row should carry the write-up as typed, got ' + JSON.stringify(res.row && res.row['Details']));
+  const cell = env.sheets['L10_Shares'].grid[1];
+  check(String(cell[4]).charAt(0) === "'", 'share add: a write-up that starts with "-" must be stored as plain text (leading apostrophe), got ' + JSON.stringify(String(cell[4]).slice(0, 6)));
+  check(cell[7] === 0 && cell[8] === '', 'share add: a new share starts with 0 photos and a blank status');
+  freshExecution(env);
+  const rows = env.ctx.l10ShareRows_();
+  check(rows.length === 1 && rows[0]['Details'] === '- tested B\n- B won' && rows[0]['Title'] === 'Headline test', 'share rows: the app should get the text without the apostrophe, got ' + JSON.stringify(rows[0]));
+  freshExecution(env);
+  res = env.ctx.l10_editShare('SH-001', { title: '=Formula-looking title', details: 'plain', by: 'CJ', type: 'Win', accounts: '' });
+  check(res.ok && String(env.sheets['L10_Shares'].grid[1][3]).charAt(0) === "'", 'share edit: a title starting with "=" must be stored as text');
+  freshExecution(env);
+  check(env.ctx.l10ShareRows_()[0]['Title'] === '=Formula-looking title', 'share edit: the app should read the title back exactly');
+  freshExecution(env);
+  check(env.ctx.l10_editShare('SH-999', { title: 'x' }).ok === false, 'share edit: an unknown id must fail');
+  check(env.ctx.l10SharesReady_() === true, 'shares: the ready flag should be true when both tabs exist');
+}
+function scenarioShareNoTabs() {
+  const { env } = shareEnv(false);
+  check(env.ctx.l10SharesReady_() === false, 'shares pre-repair: the ready flag should be false');
+  const res = env.ctx.l10_addShare({ title: 'x' });
+  check(res.ok === false && /Setup \/ repair tabs/.test(res.error || ''), 'shares pre-repair: add must fail loudly: ' + JSON.stringify(res));
+  const ph = env.ctx.l10_addSharePhoto('SH-001', fakePhoto(500), 'Alex');
+  check(ph.ok === false && /Setup \/ repair tabs/.test(ph.error || ''), 'shares pre-repair: photo add must fail loudly: ' + JSON.stringify(ph));
+  check(env.ctx.l10ShareRows_().length === 0, 'shares pre-repair: the boot rows should read as empty');
+  const got = env.ctx.l10_getSharePhotos('SH-001');
+  check(got.ok && got.photos.length === 0, 'shares pre-repair: reading photos should be an empty list, not a crash');
+}
+function scenarioSharePhotoRoundTrip() {
+  const { env, share } = shareEnv();
+  env.ctx.l10_addShare({ title: 'With photos', by: 'CJ' });
+  const PART = env.ctx.L10_SHARE_PART_CHARS_;
+  // Chunk 2 starts with "+", chunk 3 is the short tail "0012" — both would be
+  // rewritten by Sheets (a formula, a number) without the sentinel.
+  const src = fakePhoto(PART * 2 + 4, { [PART]: '+', [PART * 2]: '0012' });
+  freshExecution(env);
+  let res = env.ctx.l10_addSharePhoto('SH-001', src, 'CJ');
+  check(res.ok && res.photoId === 'SP-001' && res.count === 1, 'photo add: expected SP-001 / count 1, got ' + JSON.stringify(res));
+  const row = env.sheets['L10_Share_Photos'].grid[1];
+  const parts = row.slice(6);
+  check(row[1] === 'SH-001' && row[2] === 'CJ' && row[4] === '' && row[5] === src.length, 'photo add: bookkeeping columns wrong: ' + JSON.stringify(row.slice(0, 6)));
+  check(parts.length === 6 && parts.slice(0, 3).every((p) => String(p).charAt(0) === '~') && parts.slice(3).every((p) => p === ''),
+    'photo add: three parts should carry the "~" sentinel and the rest stay blank');
+  check(parts.every((p) => String(p).length <= 50000), 'photo add: a part exceeds the 50,000-character cell limit');
+  check(parts[1].charAt(1) === '+' && parts[2] === '~0012', 'photo add: the awkward chunk starts should sit behind the sentinel, got ' + JSON.stringify([parts[1].slice(0, 3), parts[2]]));
+  check(share('SH-001')['Photos'] === 1, 'photo add: the share row should count 1 photo');
+  freshExecution(env);
+  const got = env.ctx.l10_getSharePhotos('SH-001');
+  check(got.ok && got.photos.length === 1 && got.broken === 0 && got.photos[0].src === src, 'photo read: the image must come back character-for-character');
+  check(got.photos[0].id === 'SP-001' && got.photos[0].by === 'CJ', 'photo read: id / who missing: ' + JSON.stringify({ id: got.photos[0].id, by: got.photos[0].by }));
+  // Refusals: over budget, not an image, no such share.
+  freshExecution(env);
+  res = env.ctx.l10_addSharePhoto('SH-001', fakePhoto(PART * 6 + 1), 'CJ');
+  check(res.ok === false && /too large/i.test(res.error || ''), 'photo add: an over-budget image must be refused: ' + JSON.stringify(res));
+  res = env.ctx.l10_addSharePhoto('SH-001', fakePhoto(PART * 6), 'CJ');
+  check(res.ok && res.count === 2, 'photo add: an image exactly at the budget must fit: ' + JSON.stringify(res));
+  check(env.sheets['L10_Share_Photos'].grid[2].slice(6).every((p) => String(p).length === PART + 1), 'photo add: a full-budget image should fill all six parts');
+  freshExecution(env);
+  res = env.ctx.l10_addSharePhoto('SH-001', 'data:text/html;base64,PGI+', 'CJ');
+  check(res.ok === false, 'photo add: a non-image data URI must be refused');
+  res = env.ctx.l10_addSharePhoto('SH-404', fakePhoto(500), 'CJ');
+  check(res.ok === false && /not found/.test(res.error || ''), 'photo add: an unknown share must be refused: ' + JSON.stringify(res));
+  // A photo for another share never leaks into this one.
+  freshExecution(env);
+  env.ctx.l10_addShare({ title: 'Second', by: 'Alex' });
+  freshExecution(env);
+  env.ctx.l10_addSharePhoto('SH-002', fakePhoto(800), 'Alex');
+  freshExecution(env);
+  check(env.ctx.l10_getSharePhotos('SH-001').photos.length === 2 && env.ctx.l10_getSharePhotos('SH-002').photos.length === 1, 'photo read: photos must stay with their own share');
+}
+function scenarioSharePhotoLimitAndRemove() {
+  const { env, share } = shareEnv();
+  env.ctx.l10_addShare({ title: 'Limit', by: 'Scott' });
+  const LIMIT = env.ctx.L10_SHARE_PHOTO_LIMIT_;
+  for (let i = 0; i < LIMIT; i++) { freshExecution(env); check(env.ctx.l10_addSharePhoto('SH-001', fakePhoto(600 + i), 'Scott').ok, 'photo limit: photo ' + (i + 1) + ' should save'); }
+  freshExecution(env);
+  let res = env.ctx.l10_addSharePhoto('SH-001', fakePhoto(600), 'Scott');
+  check(res.ok === false && /up to/.test(res.error || ''), 'photo limit: one past the limit must be refused: ' + JSON.stringify(res));
+  check(env.sheets['L10_Share_Photos'].grid.length === LIMIT + 1, 'photo limit: the refused photo must not be written');
+  freshExecution(env);
+  res = env.ctx.l10_removeSharePhoto('SP-002');
+  check(res.ok && res.shareId === 'SH-001' && res.count === LIMIT - 1, 'photo remove: expected count ' + (LIMIT - 1) + ', got ' + JSON.stringify(res));
+  const gone = env.sheets['L10_Share_Photos'].grid[2];
+  check(gone[0] === 'SP-002' && gone[4] === 'REMOVED' && gone[5] === 0 && gone.slice(6).every((p) => p === ''), 'photo remove: the row should stay, marked REMOVED, with the image cleared: ' + JSON.stringify(gone.slice(0, 6)));
+  check(share('SH-001')['Photos'] === LIMIT - 1, 'photo remove: the share row count should drop');
+  freshExecution(env);
+  const got = env.ctx.l10_getSharePhotos('SH-001');
+  check(got.photos.map((p) => p.id).join(',') === 'SP-001,SP-003,SP-004', 'photo remove: the removed photo must not come back, got ' + got.photos.map((p) => p.id).join(','));
+  // Room again — and the id of a removed photo is never reused.
+  freshExecution(env);
+  res = env.ctx.l10_addSharePhoto('SH-001', fakePhoto(700), 'Scott');
+  check(res.ok && res.photoId === 'SP-005' && res.count === LIMIT, 'photo remove: the next photo should be SP-005, got ' + JSON.stringify(res));
+  check(env.ctx.l10_removeSharePhoto('SP-999').ok === false, 'photo remove: an unknown id must fail');
+  // A row whose parts no longer add up is reported, never served.
+  env.sheets['L10_Share_Photos'].grid[1][6] = String(env.sheets['L10_Share_Photos'].grid[1][6]).slice(0, 200);
+  freshExecution(env);
+  const dmg = env.ctx.l10_getSharePhotos('SH-001');
+  check(dmg.broken === 1 && dmg.photos.length === LIMIT - 1 && dmg.photos.every((p) => p.id !== 'SP-001'), 'photo read: a damaged image must be counted as broken and left out: ' + JSON.stringify({ broken: dmg.broken, n: dmg.photos.length }));
+}
+function scenarioShareStatus() {
+  const { env, share } = shareEnv();
+  ['One', 'Two', 'Three'].forEach((t) => { freshExecution(env); env.ctx.l10_addShare({ title: t, by: 'Alex' }); });
+  freshExecution(env);
+  let res = env.ctx.l10_setShareStatus('SH-001', 'SHARED', 'M-042');
+  check(res.ok && share('SH-001')['Status'] === 'SHARED' && share('SH-001')['Shared In'] === 'M-042', 'share status: SHARED should stamp the huddle id: ' + JSON.stringify(share('SH-001')));
+  freshExecution(env);
+  res = env.ctx.l10_setShareStatus('SH-001', '');
+  check(res.ok && share('SH-001')['Status'] === '' && share('SH-001')['Shared In'] === '', 'share status: back to the list should clear the huddle id');
+  freshExecution(env);
+  check(env.ctx.l10_setShareStatus('SH-001', 'SOLVED').ok === false, 'share status: an unknown status must be refused');
+  check(env.ctx.l10_setShareStatus('SH-404', 'SHARED').ok === false, 'share status: an unknown id must fail');
+  freshExecution(env);
+  env.ctx.l10_setShareStatus('SH-002', 'KILLED');
+  freshExecution(env);
+  env.ctx.l10_setShareStatus('SH-003', 'SHARED', '');
+  // SH-003 was shared long ago: it stops shipping. SH-002 is killed: never ships.
+  const H = env.ctx.L10.HEADERS.L10_Shares;
+  env.sheets['L10_Shares'].grid[3][H.indexOf('Updated At')] = '2026-01-05 10:00';
+  env.sheets['L10_Shares'].grid[3][H.indexOf('Date')] = '2026-01-02';
+  freshExecution(env);
+  const ids = env.ctx.l10ShareRows_().map((r) => r['ID']).join(',');
+  check(ids === 'SH-001', 'share rows: only the live share should ship (killed and long-shared rows stay in the tab), got ' + ids);
+  check(env.sheets['L10_Shares'].grid.length === 4, 'share rows: nothing is ever deleted from the tab');
+}
+function scenarioSegmentRename() {
+  const { env } = shareEnv();
+  const sheet = env.sheets['L10_Config'];
+  sheet.grid.push(['SEGMENTS', '[["Check-in",5],["Solve",45],["Deep solve",20],["Wrap-up",5]]', '']);
+  check(env.ctx.l10RenameAgendaSegment_(sheet, 'Solve', 'Share/Solve') === true, 'segment rename: should report a change');
+  const val = sheet.grid.find((r) => r[0] === 'SEGMENTS')[1];
+  check(val === '[["Check-in",5],["Share/Solve",45],["Deep solve",20],["Wrap-up",5]]', 'segment rename: only the exact name changes and minutes are kept, got ' + val);
+  check(env.ctx.l10RenameAgendaSegment_(sheet, 'Solve', 'Share/Solve') === false, 'segment rename: a second run must change nothing');
+  sheet.grid.find((r) => r[0] === 'SEGMENTS')[1] = 'not json';
+  check(env.ctx.l10RenameAgendaSegment_(sheet, 'Solve', 'Share/Solve') === false, 'segment rename: an unreadable value must be left alone');
+  check(sheet.grid.find((r) => r[0] === 'SEGMENTS')[1] === 'not json', 'segment rename: an unreadable value must not be rewritten');
+}
+
+[scenarioShareAdd, scenarioShareNoTabs, scenarioSharePhotoRoundTrip, scenarioSharePhotoLimitAndRemove,
+  scenarioShareStatus, scenarioSegmentRename,
+  scenarioDuplicateHeader, scenarioCreate, scenarioLabelsRejected, scenarioWriteBackBlocked, scenarioDuplicateIds,
   scenarioSearchFails, scenarioDuplicateReport, scenarioCloseDone, scenarioCloseNoPathIsNotSuccess,
   scenarioCloseBlockedByCondition, scenarioCloseAlreadyClosed, scenarioCloseNeedsResolution,
   scenarioCloseRetriesNonDateMarks, scenarioRecheckDone, scenarioRangeReasons, scenarioFormulaRefFallback,

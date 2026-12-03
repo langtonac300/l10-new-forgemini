@@ -775,7 +775,7 @@ function l10BootCore_() {
   var team = String(config.TEAM || '').split(',').map(function (s) { return s.trim(); }).filter(String);
   var segments;
   try { segments = JSON.parse(config.SEGMENTS); } catch (e) {
-    segments = [['Segue', 5], ['Scorecard', 5], ['Rock review', 5], ['Headlines', 5], ['To-do list', 5], ['IDS', 60], ['Conclude', 5]];
+    segments = [['Segue', 5], ['Scorecard', 5], ['Rock review', 5], ['Headlines', 5], ['To-do list', 5], ['Share/IDS', 60], ['Conclude', 5]];
   }
   var meetings = l10ReadTab_(L10.TABS.MEETINGS).rows.map(l10Sanitize_);
   var open = meetings.filter(function (m) { return String(m['Status']) === 'OPEN'; });
@@ -915,6 +915,10 @@ function l10BootWork_() {
     todoSteps: scoped(l10ReadTab_(L10.TABS.TODO_STEPS).rows),
     todoLog: scopedLog(l10ReadTab_(L10.TABS.TODO_LOG).rows),
     issues: l10ReadTab_(L10.TABS.ISSUES).rows.map(l10Sanitize_),
+    // Shares (Share/IDS page). A missing tab reads as zero rows; the flag
+    // lets the page say "run Setup / repair tabs" instead of failing on save.
+    sharesReady: l10SharesReady_(),
+    shares: l10ShareRows_(),
     headlines: l10ReadTab_(L10.TABS.HEADLINES).rows.map(l10Sanitize_).filter(function (h) {
       return String(h['Date']).slice(0, 10) >= cutoffStr && l10HeadlineLive_(h);
     })
@@ -3093,6 +3097,207 @@ function l10SetHeadlineStatus_(id, status) {
 
 function l10_killHeadline(id) { return l10SetHeadlineStatus_(id, 'KILLED'); }
 function l10_reviveHeadline(id) { return l10SetHeadlineStatus_(id, ''); }
+
+// ---------------------------------------------------------------------------
+// Shares — the long-form half of the Share/IDS page. A share is something
+// the team should hear in depth (a test and what it showed, news, a win): a
+// title, a write-up and up to L10_SHARE_PHOTO_LIMIT_ photos. No votes and no
+// solving steps — an issue still goes through l10_addIssue above.
+// ---------------------------------------------------------------------------
+
+var L10_SHARE_PHOTO_LIMIT_ = 4;      // photos per share
+var L10_SHARE_PART_CHARS_ = 44000;   // image characters per Part cell (a cell holds 50,000)
+var L10_SHARE_TEXT_MAX_ = 10000;     // characters in a write-up
+var L10_SHARE_KEEP_DAYS_ = 60;       // how long a SHARED row keeps shipping to the app
+
+function l10SharesReady_() {
+  var ss = l10Ss_();
+  return !!ss.getSheetByName(L10.TABS.SHARES) && !!ss.getSheetByName(L10.TABS.SHARE_PHOTOS);
+}
+function l10SharesMissing_() {
+  return { ok: false, error: 'Run L10 Huddle → Setup / repair tabs once (it adds the ' +
+      L10.TABS.SHARES + ' and ' + L10.TABS.SHARE_PHOTOS + ' tabs), then retry.' };
+}
+
+// Typed text that starts with = + - or @ would be read by Sheets as a formula
+// (a write-up often opens with "- tested …"). A leading apostrophe stores it as
+// plain text; l10ShareTextOut_ drops the apostrophe again if it comes back.
+function l10ShareTextIn_(v, max) {
+  var s = String(v === undefined || v === null ? '' : v).replace(/\r\n?/g, '\n').slice(0, max);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
+function l10ShareTextOut_(v) {
+  var s = String(v === undefined || v === null ? '' : v);
+  return /^'[=+\-@]/.test(s) ? s.slice(1) : s;
+}
+
+// The rows the app renders: everything still to share, plus what was shared
+// recently. KILLED rows never ship. Newest last (tab order).
+function l10ShareRows_() {
+  var cut = new Date(); cut.setDate(cut.getDate() - L10_SHARE_KEEP_DAYS_);
+  var cutStr = l10Fmt_(cut, 'yyyy-MM-dd');
+  return l10ReadTab_(L10.TABS.SHARES).rows.map(l10Sanitize_).filter(function (r) {
+    var st = String(r['Status'] || '').toUpperCase();
+    if (st === 'KILLED') return false;
+    return st !== 'SHARED' || String(r['Updated At'] || r['Date']).slice(0, 10) >= cutStr;
+  }).map(function (r) {
+    r['Title'] = l10ShareTextOut_(r['Title']);
+    r['Details'] = l10ShareTextOut_(r['Details']);
+    r['Photos'] = Number(r['Photos']) || 0;
+    return r;
+  });
+}
+
+function l10_addShare(p) {
+  p = p || {};
+  var title = String(p.title || '').trim();
+  if (!title) return { ok: false, error: 'A share needs a title.' };
+  if (!l10SharesReady_()) return l10SharesMissing_();
+  var id = l10NextId_(L10.TABS.SHARES, 'SH');
+  var row = l10Append_(L10.TABS.SHARES, [
+    id, l10Today_(), String(p.type || '').trim(), l10ShareTextIn_(title, 200),
+    l10ShareTextIn_(p.details, L10_SHARE_TEXT_MAX_), String(p.by || '').trim(),
+    String(p.accounts || '').trim(), 0, '', '', l10Now_()
+  ]);
+  row['Title'] = l10ShareTextOut_(row['Title']);
+  row['Details'] = l10ShareTextOut_(row['Details']);
+  return { ok: true, id: id, row: row };
+}
+
+function l10_editShare(id, p) {
+  p = p || {};
+  var title = String(p.title || '').trim();
+  if (!title) return { ok: false, error: 'A share needs a title.' };
+  return l10Edit_(L10.TABS.SHARES, id, {
+    'Title': l10ShareTextIn_(title, 200), 'Details': l10ShareTextIn_(p.details, L10_SHARE_TEXT_MAX_),
+    'Type': String(p.type || '').trim(), 'By': String(p.by || '').trim(),
+    'Accounts': String(p.accounts || '').trim(), 'Updated At': l10Now_()
+  });
+}
+
+// '' = back to the "to share" list, SHARED = walked through (stamps the
+// meeting it was shared in, when there is one), KILLED = removed from the app.
+function l10_setShareStatus(id, status, meetingId) {
+  status = String(status || '').toUpperCase();
+  if (status && L10.SHARE_STATUSES.indexOf(status) === -1) return { ok: false, error: 'Unknown share status: ' + status };
+  var updates = { 'Status': status, 'Updated At': l10Now_() };
+  if (status === 'SHARED') updates['Shared In'] = String(meetingId || '');
+  if (status === '') updates['Shared In'] = '';
+  var res = l10Edit_(L10.TABS.SHARES, id, updates);
+  if (res.ok) res.status = status;
+  return res;
+}
+
+// --- Share photos ------------------------------------------------------------
+// The photo tab is never read whole: one image is hundreds of thousands of
+// characters, so every call reads the six bookkeeping columns first and then
+// only the Part cells of the rows it needs.
+function l10SharePhotoCols_() {
+  var h = L10.HEADERS[L10.TABS.SHARE_PHOTOS];
+  var first = h.indexOf('Part 1');
+  return { meta: first, firstPart: first + 1, parts: h.length - first };
+}
+function l10SharePhotoIndex_() {
+  var sheet = l10Ss_().getSheetByName(L10.TABS.SHARE_PHOTOS);
+  var out = { sheet: sheet, rows: [] };
+  if (!sheet || sheet.getLastRow() < 2) return out;
+  var c = l10SharePhotoCols_();
+  var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, c.meta).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]) === '') continue;
+    out.rows.push({
+      row: i + 2, id: String(vals[i][0]).trim(), shareId: String(vals[i][1]).trim(),
+      by: String(vals[i][2] || ''),
+      at: vals[i][3] instanceof Date ? l10Fmt_(vals[i][3], 'yyyy-MM-dd HH:mm') : String(vals[i][3] || ''),
+      live: String(vals[i][4] || '').toUpperCase() !== 'REMOVED',
+      chars: Number(vals[i][5]) || 0
+    });
+  }
+  return out;
+}
+function l10SharePhotoCount_(idx, shareId) {
+  return idx.rows.filter(function (r) { return r.live && r.shareId === String(shareId).trim(); }).length;
+}
+
+function l10_addSharePhoto(shareId, dataUri, by) {
+  shareId = String(shareId || '').trim();
+  dataUri = String(dataUri || '');
+  if (!l10SharesReady_()) return l10SharesMissing_();
+  var c = l10SharePhotoCols_();
+  var max = c.parts * L10_SHARE_PART_CHARS_;
+  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(dataUri)) return { ok: false, error: 'That is not an image the app can store.' };
+  if (dataUri.length > max) return { ok: false, error: 'Image too large to store (' + dataUri.length + ' characters, max ' + max + ').' };
+  var share = null;
+  l10ReadTab_(L10.TABS.SHARES).rows.forEach(function (r) { if (String(r['ID']).trim() === shareId) share = r; });
+  if (!share) return { ok: false, error: 'Share ' + shareId + ' not found.' };
+  // One writer at a time: the id is minted from the rows already in the tab.
+  var lock = null;
+  try {
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(20000)) return { ok: false, error: 'Busy — another photo is being saved. Retry.' };
+    var idx = l10SharePhotoIndex_();
+    if (l10SharePhotoCount_(idx, shareId) >= L10_SHARE_PHOTO_LIMIT_) {
+      return { ok: false, error: 'A share holds up to ' + L10_SHARE_PHOTO_LIMIT_ + ' photos — remove one first.' };
+    }
+    var n = 0;
+    idx.rows.forEach(function (r) {
+      var m = r.id.match(/^SP-(\d+)$/);
+      if (m) n = Math.max(n, Number(m[1]));
+    });
+    n++;
+    var photoId = 'SP-' + (n < 1000 ? ('000' + n).slice(-3) : String(n));
+    var now = l10Now_();
+    var row = [photoId, shareId, String(by || '').trim(), now, '', dataUri.length];
+    for (var k = 0; k < c.parts; k++) {
+      var chunk = dataUri.substr(k * L10_SHARE_PART_CHARS_, L10_SHARE_PART_CHARS_);
+      row.push(chunk ? '~' + chunk : '');
+    }
+    idx.sheet.appendRow(row);
+    var count = l10SharePhotoCount_(idx, shareId) + 1;
+    l10SetCells_(L10.TABS.SHARES, shareId, { 'Photos': count, 'Updated At': now });
+    return { ok: true, photoId: photoId, count: count, by: String(by || '').trim(), at: now };
+  } finally {
+    if (lock) try { lock.releaseLock(); } catch (le) {}
+  }
+}
+
+// The photos of one share, oldest first. A row whose parts do not add up to
+// its recorded length is reported (broken), never shown as a damaged image.
+function l10_getSharePhotos(shareId) {
+  shareId = String(shareId || '').trim();
+  var idx = l10SharePhotoIndex_();
+  var c = l10SharePhotoCols_();
+  var photos = [], broken = 0;
+  idx.rows.forEach(function (r) {
+    if (!r.live || r.shareId !== shareId) return;
+    var parts = idx.sheet.getRange(r.row, c.firstPart, 1, c.parts).getValues()[0];
+    var src = parts.map(function (v) {
+      var s = String(v === undefined || v === null ? '' : v);
+      return s.charAt(0) === '~' ? s.slice(1) : s;
+    }).join('');
+    if (src.indexOf('data:image/') !== 0 || (r.chars && src.length !== r.chars)) { broken++; return; }
+    photos.push({ id: r.id, by: r.by, at: r.at, src: src });
+  });
+  return { ok: true, shareId: shareId, photos: photos, broken: broken };
+}
+
+// Removing a photo keeps its row (who added it, when) and clears the image.
+function l10_removeSharePhoto(photoId) {
+  photoId = String(photoId || '').trim();
+  var idx = l10SharePhotoIndex_();
+  var hit = null;
+  idx.rows.forEach(function (r) { if (r.id === photoId) hit = r; });
+  if (!hit) return { ok: false, error: 'Photo ' + photoId + ' not found.' };
+  var c = l10SharePhotoCols_();
+  var blank = [];
+  for (var k = 0; k < c.parts; k++) blank.push('');
+  idx.sheet.getRange(hit.row, c.firstPart, 1, c.parts).setValues([blank]);
+  idx.sheet.getRange(hit.row, c.meta - 1, 1, 2).setValues([['REMOVED', 0]]);
+  hit.live = false;
+  var count = l10SharePhotoCount_(idx, hit.shareId);
+  l10SetCells_(L10.TABS.SHARES, hit.shareId, { 'Photos': count, 'Updated At': l10Now_() });
+  return { ok: true, photoId: photoId, shareId: hit.shareId, count: count };
+}
 
 // ---------------------------------------------------------------------------
 // Quick add (menu dialogs) — add headlines / issues / to-dos / rocks, or
