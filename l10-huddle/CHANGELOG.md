@@ -17,9 +17,8 @@ Roster + content only (`L10Mail.gs`, `L10Index.html`). Both copies.
   in on the live workbook, it overrides this line: add the same pair there.
 - **Who owns what** (`page-team`): Camille's row in the team table (role to be confirmed;
   Seton UK, Seton Spain and Brady UK, more accounts to come), a new **Europe** group in the
-  ownership table (Camille sets strategy and executes; to be confirmed with Alex), and the
-  "everyone reports to Alex" line now names the four confirmed reports and leaves
-  Camille's reporting line open.
+  ownership table (Camille sets strategy and executes; to be confirmed with Alex). She
+  reports to Alex (confirmed 2026-12-21), so "Everyone reports to Alex" stays as it was.
 - **Her own to-do section comes from the sheet, not the code.** The roster is the `TEAM`
   row in L10_Config (the Settings page does not edit it). Add `Camille` there; to-dos,
   rocks, the owner pickers, the 1:1 page, notification prefs and the Forge wheel all
