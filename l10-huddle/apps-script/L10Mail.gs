@@ -36,13 +36,14 @@ var L10_MAIL = {
 
 // Built-in team roster — used when TEAM_EMAILS in L10_Config is blank, so the
 // emails work with zero sheet setup. The name on each pair must match the Owner
-// column on rocks/to-dos (Alex / Courtney / Scott / CJ). When someone joins or
+// column on rocks/to-dos (Alex / Courtney / Scott / CJ / Camille). When someone joins or
 // leaves, edit THIS line (or set TEAM_EMAILS in L10_Config to override it).
 var L10_MAIL_TEAM_DEFAULT =
   'Alex=alex_langton@bradycorp.com, ' +
   'Courtney=courtney_hamilton@bradycorp.com, ' +
   'Scott=scott_palmersheim@bradycorp.com, ' +
-  'CJ=conrad_weissenberger@bradycorp.com';
+  'CJ=conrad_weissenberger@bradycorp.com, ' +
+  'Camille=camille_degorgue@bradycorp.com';
 
 // Manager-recap recipient (Stuart) — used when STUART_EMAIL in L10_Config is blank.
 var L10_MAIL_STUART_DEFAULT = 'stuart_mackay@bradycorp.com';

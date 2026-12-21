@@ -5,7 +5,33 @@ Version history for the L10 Huddle app. Newest first. For current state, read
 "Current state & open threads" block mid-file is a 2026-06-12 snapshot superseded
 by the v2.0 rebase — historical only, don't plan from it.)
 
-**Versions:** **v2.22 (2026-12-03)** · v2.21.2 (2026-10-15) · v2.21.1 (2026-10-06) · v2.21 (2026-10-06) · v2.20 (2026-10-05) · v2.19.1 (2026-10-05) · v2.19 (2026-09-25) · v2.18 (2026-09-21) · v2.17.2 (2026-09-21) · v2.17.1 (2026-09-21) · v2.17 (2026-09-17) · v2.16 (2026-09-15) · v2.15 (2026-09-15) · v2.14.3 (2026-09-15) · v2.14.2 (2026-09-15) · v2.14.1 (2026-09-15) · v2.14 (2026-09-15) · v2.13 (2026-09-01) · v2.12.1 (2026-09-01) · v2.12 (2026-09-01) · v2.11 (2026-08-28) · v2.10.1 (2026-08-13) · v2.10 (2026-08-13) · v2.9.1 (2026-07-28) · v2.9 (2026-07-28) · v2.8.1 (2026-07-28) · v2.8 (2026-07-28) · v2.7.3 (2026-07-27) · v2.7.2 (2026-07-27) · v2.7.1 (2026-07-27) · v2.7 (2026-07-27) · v2.6 (2026-07-20) · v2.5 (2026-07-20) · v2.4 (2026-07-20) · v2.3 (2026-07-15) · v2.2.1 (2026-07-10) · v2.2 (2026-07-10) · v2.1 (2026-07-10) · v2.0 (2026-07-10) · v1.22.1 (2026-07-09) · v1.22 (2026-07-09) · v1.21 (2026-07-08) · v1.20.2 (2026-07-02) · v1.20.1 (2026-07-02) · v1.20 (2026-07-02) · v1.19 (2026-07-01) · v1.18 (2026-06-30) · v1.17 (2026-06-30) · v1.16 (2026-06-30) · v1.15 (2026-06-30) · v1.14 (2026-06-30) · v1.13 (2026-06-25) · v1.12 (2026-06-25) · v1.11 (2026-06-24) · v1.10 (2026-06-16) · v1.9 (2026-06-16) · v1.8 (2026-06-15) · v1.7 (2026-06-15) · v1.6 (2026-06-12, evening) · v1.5 (2026-06-12, evening) · v1.4 (2026-06-12, evening) · v1.3 (2026-06-12, evening) · v1.2 (2026-06-12, later) · v1.1 (2026-06-12)
+**Versions:** **v2.22.1 (2026-12-21)** · v2.22 (2026-12-03) · v2.21.2 (2026-10-15) · v2.21.1 (2026-10-06) · v2.21 (2026-10-06) · v2.20 (2026-10-05) · v2.19.1 (2026-10-05) · v2.19 (2026-09-25) · v2.18 (2026-09-21) · v2.17.2 (2026-09-21) · v2.17.1 (2026-09-21) · v2.17 (2026-09-17) · v2.16 (2026-09-15) · v2.15 (2026-09-15) · v2.14.3 (2026-09-15) · v2.14.2 (2026-09-15) · v2.14.1 (2026-09-15) · v2.14 (2026-09-15) · v2.13 (2026-09-01) · v2.12.1 (2026-09-01) · v2.12 (2026-09-01) · v2.11 (2026-08-28) · v2.10.1 (2026-08-13) · v2.10 (2026-08-13) · v2.9.1 (2026-07-28) · v2.9 (2026-07-28) · v2.8.1 (2026-07-28) · v2.8 (2026-07-28) · v2.7.3 (2026-07-27) · v2.7.2 (2026-07-27) · v2.7.1 (2026-07-27) · v2.7 (2026-07-27) · v2.6 (2026-07-20) · v2.5 (2026-07-20) · v2.4 (2026-07-20) · v2.3 (2026-07-15) · v2.2.1 (2026-07-10) · v2.2 (2026-07-10) · v2.1 (2026-07-10) · v2.0 (2026-07-10) · v1.22.1 (2026-07-09) · v1.22 (2026-07-09) · v1.21 (2026-07-08) · v1.20.2 (2026-07-02) · v1.20.1 (2026-07-02) · v1.20 (2026-07-02) · v1.19 (2026-07-01) · v1.18 (2026-06-30) · v1.17 (2026-06-30) · v1.16 (2026-06-30) · v1.15 (2026-06-30) · v1.14 (2026-06-30) · v1.13 (2026-06-25) · v1.12 (2026-06-25) · v1.11 (2026-06-24) · v1.10 (2026-06-16) · v1.9 (2026-06-16) · v1.8 (2026-06-15) · v1.7 (2026-06-15) · v1.6 (2026-06-12, evening) · v1.5 (2026-06-12, evening) · v1.4 (2026-06-12, evening) · v1.3 (2026-06-12, evening) · v1.2 (2026-06-12, later) · v1.1 (2026-06-12)
+
+## v2.22.1 (2026-12-21) — Camille Degorgue joins the team
+
+Roster + content only (`L10Mail.gs`, `L10Index.html`). Both copies.
+
+- **Built-in email roster** (`L10_MAIL_TEAM_DEFAULT`): adds
+  `Camille=camille_degorgue@bradycorp.com`, so the heads-up, recap and Jira assignee
+  lookup find her when `TEAM_EMAILS` in L10_Config is blank. If `TEAM_EMAILS` is filled
+  in on the live workbook, it overrides this line: add the same pair there.
+- **Who owns what** (`page-team`): Camille's row in the team table (role to be confirmed;
+  Seton UK, Seton Spain and Brady UK, more accounts to come), a new **Europe** group in the
+  ownership table (Camille sets strategy and executes; to be confirmed with Alex), and the
+  "everyone reports to Alex" line now names the four confirmed reports and leaves
+  Camille's reporting line open.
+- **Her own to-do section comes from the sheet, not the code.** The roster is the `TEAM`
+  row in L10_Config (the Settings page does not edit it). Add `Camille` there; to-dos,
+  rocks, the owner pickers, the 1:1 page, notification prefs and the Forge wheel all
+  read that row. Her photo goes in through **Settings → Team → Camille → Add photo**
+  (stored in `L10_Team`).
+- **Not in this version:** no 1:1 day for Camille in `L10_MAIL_ONE_ON_ONES_DEFAULT`, no
+  metrics owned by her, no monthly deep-dive row. All wait on details from Alex.
+
+**Harness:** `server-checks.js` green in both copies. `run.js` has one failure in both
+copies, "Late spine filter shows non-late rows", which also fails on the unchanged v2.22
+code, so it predates this change. **Deploy:** re-paste `L10Mail.gs` and `L10Index.html`;
+redeploy the web app as a new version. No repair tabs.
 
 ## v2.22 (2026-12-03) — Issues becomes Share/IDS: shares with photos next to the issues list
 
